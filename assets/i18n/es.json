@@ -224,6 +224,8 @@
   "cmp_show_baseline": "Mostrar en «Antes»",
   "cmp_show_current": "Mostrar en «Después»",
   "cmp_exit": "Salir de la comparación",
+  "cmp_export_csv": "Exportar comparación a CSV",
+  "cmp_export_csv_help": "Incluye los cambios de tamaño lógico de toda la comparación, independientemente de los filtros.",
   "cmp_col_status": "Estado",
   "cmp_col_before": "Antes",
   "cmp_col_now": "Ahora",

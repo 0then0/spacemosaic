@@ -1374,8 +1374,22 @@ impl Drop for Service {
     }
 }
 
-/// Replace an export only after the complete new file has been written successfully.
+/// Save a JSON snapshot or CSV file-type summary.
 pub fn write_export(result: &ScanResult, destination: &Path, json: bool) -> std::io::Result<()> {
+    write_export_file(destination, |writer| {
+        if json {
+            serde_json::to_writer_pretty(writer, result).map_err(std::io::Error::other)
+        } else {
+            writer.write_all(result.csv().as_bytes())
+        }
+    })
+}
+
+/// Replace an export only after the complete new file has been written successfully.
+pub(crate) fn write_export_file(
+    destination: &Path,
+    write: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     use std::io::Write;
     let parent = destination.parent().unwrap_or_else(|| Path::new("."));
     let serial = SystemTime::now()
@@ -1383,21 +1397,16 @@ pub fn write_export(result: &ScanResult, destination: &Path, json: bool) -> std:
         .unwrap_or_default()
         .as_nanos();
     let temporary = parent.join(format!(".spacemosaic-{}-{serial}.tmp", std::process::id()));
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)?;
     let outcome = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
-        let mut writer = std::io::BufWriter::new(&mut file);
-        if json {
-            serde_json::to_writer_pretty(&mut writer, result).map_err(std::io::Error::other)?;
-        } else {
-            writer.write_all(result.csv().as_bytes())?;
-        }
+        let mut writer = std::io::BufWriter::new(file);
+        write(&mut writer)?;
         writer.flush()?;
+        writer.get_ref().sync_all()?;
         drop(writer);
-        file.sync_all()?;
-        drop(file);
         fs::rename(&temporary, destination)
     })();
     if outcome.is_err() {

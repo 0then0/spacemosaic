@@ -139,6 +139,16 @@ pub fn signed_bytes(language: usize, value: i128) -> String {
 
 /// UTC date and time of a recorded scan, independent of display language.
 pub fn timestamp(seconds: u64) -> String {
+    let (year, month, day, hour, minute, _) = utc_parts(seconds);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
+}
+
+pub(crate) fn timestamp_for_export(seconds: u64) -> String {
+    let (year, month, day, hour, minute, second) = utc_parts(seconds);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+fn utc_parts(seconds: u64) -> (i64, i64, i64, u64, u64, u64) {
     let days = (seconds / 86_400) as i64;
     let rest = seconds % 86_400;
     // Civil-from-days (proleptic Gregorian), after H. Hinnant.
@@ -156,11 +166,7 @@ pub fn timestamp(seconds: u64) -> String {
         month_index - 9
     };
     let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
-        rest / 3600,
-        rest % 3600 / 60
-    )
+    (year, month, day, rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
 #[cfg(test)]

@@ -224,6 +224,8 @@
   "cmp_show_baseline": "「比較前」で表示",
   "cmp_show_current": "「比較後」で表示",
   "cmp_exit": "比較を終了",
+  "cmp_export_csv": "比較結果を CSV で保存",
+  "cmp_export_csv_help": "フィルターに関係なく、比較範囲全体の論理サイズの変更を保存します。",
   "cmp_col_status": "状態",
   "cmp_col_before": "以前",
   "cmp_col_now": "現在",

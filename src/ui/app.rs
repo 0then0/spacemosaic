@@ -114,6 +114,8 @@ impl ExplorerApp {
             mobile_busy: false,
             notice: None,
             export: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            export_comparison: Default::default(),
             map: treemap::MapState::default(),
             #[cfg(any(target_os = "android", target_os = "ios"))]
             native_settings: None,
@@ -485,6 +487,10 @@ impl ExplorerApp {
                 crate::mobile::ExportOutcome::Failed => "export_failed",
             });
             self.export = None;
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                self.export_comparison = Default::default();
+            }
         }
         if self.job.is_some()
             || self.mobile_busy
@@ -502,23 +508,11 @@ impl ExplorerApp {
                 return;
             };
             let extension = if json { "json" } else { "csv" };
-            let Some(path) = rfd::FileDialog::new()
-                .set_file_name(format!("spacemosaic.{extension}"))
-                .add_filter(extension, &[extension])
-                .save_file()
-            else {
-                return;
-            };
-            let (sender, receiver) = mpsc::sync_channel(1);
-            self.export = Some(receiver);
-            std::thread::spawn(move || {
-                let outcome = if scan::write_export(&result, &path, json).is_ok() {
-                    crate::mobile::ExportOutcome::Saved
-                } else {
-                    crate::mobile::ExportOutcome::Failed
-                };
-                let _ = sender.send(outcome);
-            });
+            self.save_desktop_export(
+                &format!("spacemosaic.{extension}"),
+                extension,
+                move |path| scan::write_export(&result, path, json),
+            );
         }
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
@@ -529,6 +523,32 @@ impl ExplorerApp {
                 }
             }
         }
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) fn save_desktop_export(
+        &mut self,
+        file_name: &str,
+        extension: &str,
+        write: impl FnOnce(&Path) -> std::io::Result<()> + Send + 'static,
+    ) -> bool {
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(file_name)
+            .add_filter(extension, &[extension])
+            .save_file()
+        else {
+            return false;
+        };
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.export = Some(receiver);
+        std::thread::spawn(move || {
+            let outcome = if write(&path).is_ok() {
+                crate::mobile::ExportOutcome::Saved
+            } else {
+                crate::mobile::ExportOutcome::Failed
+            };
+            let _ = sender.send(outcome);
+        });
+        true
     }
     pub(super) fn settings(&mut self, ui: &mut egui::Ui) {
         let language = self.language;

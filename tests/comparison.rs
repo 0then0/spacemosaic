@@ -28,6 +28,185 @@ fn with_exclusion(mut result: scan::ScanResult, path: &str, skipped: bool) -> sc
     result
 }
 
+fn comparison_csv(comparison: &Comparison) -> String {
+    let mut bytes = Vec::new();
+    comparison.write_csv(&mut bytes).unwrap();
+    String::from_utf8(bytes).unwrap()
+}
+
+fn csv_delta_sum(csv: &str) -> i128 {
+    // Used with plain paths. The escaped-path test checks the raw record instead.
+    csv.lines()
+        .skip(1)
+        .map(|row| row.split(',').nth(4).unwrap())
+        .filter(|cell| !cell.is_empty())
+        .map(|cell| cell.parse::<i128>().unwrap())
+        .sum()
+}
+
+#[test]
+fn comparison_csv_uses_event_deltas_and_reverses_with_the_snapshots() {
+    let mut old = Builder::fs("/data");
+    let build = old.dir(0, "build");
+    let bin = old.dir(build, "bin");
+    old.file(bin, "app.bin", 15);
+    old.file(bin, "symbols.bin", 8);
+    old.file(bin, "stable.bin", 10);
+    old.file(0, "obsolete.bin", 7);
+    let old = old.build();
+
+    let mut new = Builder::fs("/data");
+    let build = new.dir(0, "build");
+    let bin = new.dir(build, "bin");
+    new.file(bin, "app.bin", 25);
+    new.file(bin, "symbols.bin", 3);
+    new.file(bin, "stable.bin", 10);
+    let generated = new.dir(0, "generated");
+    new.file(generated, "new.bin", 20);
+    let mut new = new.build();
+    new.started_unix_seconds = old.started_unix_seconds + 86_401;
+
+    for (comparison, dates, events, delta) in [
+        (
+            run(old.clone(), new.clone()),
+            "2023-11-14T22:13:20Z,2023-11-15T22:13:21Z",
+            [
+                r#""./build/bin/app.bin",grew,10,"#,
+                r#""./build/bin/symbols.bin",shrank,-5,"#,
+                r#""./obsolete.bin",missing_now,-7,"#,
+                r#""./generated",added,20,"#,
+            ],
+            18,
+        ),
+        (
+            run(new, old),
+            "2023-11-15T22:13:21Z,2023-11-14T22:13:20Z",
+            [
+                r#""./build/bin/app.bin",shrank,-10,"#,
+                r#""./build/bin/symbols.bin",grew,5,"#,
+                r#""./obsolete.bin",added,7,"#,
+                r#""./generated",missing_now,-20,"#,
+            ],
+            -18,
+        ),
+    ] {
+        let csv = comparison_csv(&comparison);
+        let rows: Vec<_> = csv.lines().skip(1).collect();
+        assert_eq!(rows.len(), events.len(), "{csv}");
+        for event in events {
+            assert!(
+                rows.contains(&format!("{dates},{event},false,false,recorded_area,").as_str()),
+                "{csv}"
+            );
+        }
+        let totals = comparison.totals(LOGICAL);
+        assert!(totals.is_complete());
+        assert_eq!(csv_delta_sum(&csv), delta);
+        assert_eq!(csv_delta_sum(&csv), totals.net());
+    }
+}
+
+#[test]
+fn comparison_csv_keeps_listing_uncertainty_and_respects_the_shared_area() {
+    let mut old = Builder::fs("/data");
+    let build = old.dir(0, "build");
+    old.file(build, "artifact.bin", 3);
+    old.file(build, "previous.bin", 30);
+    let cache = old.dir(build, "cache");
+    old.file(cache, "outside.bin", 100);
+    old.file(0, "unknown.bin", 12);
+
+    let mut new = Builder::fs("/data");
+    let build = new.dir(0, "build");
+    new.file(build, "artifact.bin", 8);
+    new.abort_listing(build);
+    new.unknown_file(0, "unknown.bin");
+    new.unknown_file(0, "unmeasured.bin");
+    let added = new.dir(0, "added");
+    new.file(added, "observed.bin", 4);
+    new.unknown_file(added, "unmeasured.bin");
+
+    let comparison = run(
+        old.build(),
+        with_exclusion(new.build(), "build/cache", true),
+    );
+    let csv = comparison_csv(&comparison);
+    let rows: Vec<_> = csv.lines().skip(1).collect();
+    let events = [
+        r#""./build",change_unknown,,listing_incomplete"#,
+        r#""./build/artifact.bin",grew,5,"#,
+        r#""./build/previous.bin",change_unknown,,current_not_observed"#,
+        r#""./unknown.bin",change_unknown,,size_unknown"#,
+        r#""./unmeasured.bin",added,,size_unknown"#,
+        r#""./added",added,4,size_unknown"#,
+    ];
+    assert_eq!(rows.len(), events.len(), "{csv}");
+    for event in events {
+        assert!(
+            rows.iter()
+                .any(|row| row.ends_with(&format!(",{event},false,true,shared_area,"))),
+            "{csv}"
+        );
+    }
+    assert!(!csv.contains("cache") && !csv.contains("outside.bin"));
+    let totals = comparison.totals(LOGICAL);
+    assert!(!totals.is_complete());
+    assert_eq!(csv_delta_sum(&csv), 9);
+    assert_eq!(csv_delta_sum(&csv), totals.net());
+}
+
+#[test]
+fn comparison_csv_quotes_path_separators_quotes_and_newlines_as_one_cell() {
+    let snapshot = |bytes| {
+        let mut builder = Builder::fs("/data");
+        let folder = builder.dir(0, "=build,logs");
+        builder.file(folder, "art\"ifact\r\nsecond.bin", bytes);
+        builder.build()
+    };
+    let csv = comparison_csv(&run(snapshot(3), snapshot(5)));
+    assert_eq!(
+        csv,
+        concat!(
+            "before_utc,after_utc,relative_path,status,confirmed_logical_delta_bytes,",
+            "uncertainty_reason,before_partial,after_partial,scope,native_relative_path\r\n",
+            "2023-11-14T22:13:20Z,2023-11-14T22:13:20Z,",
+            "\"./=build,logs/art\"\"ifact\r\nsecond.bin\",grew,2,,false,false,recorded_area,\r\n"
+        )
+    );
+}
+
+#[test]
+fn comparison_csv_distinguishes_native_paths_that_display_the_same_name() {
+    let snapshot = |bytes| {
+        let mut builder = Builder::fs("/data");
+        let folder = builder.dir(0, "obj");
+        for name in [b"bad-\xfe".as_slice(), b"bad-\xff", "bad-�".as_bytes()] {
+            builder.file_raw(folder, name, Some(bytes));
+        }
+        builder.build()
+    };
+    let csv = comparison_csv(&run(snapshot(3), snapshot(5)));
+    let rows: Vec<_> = csv.lines().skip(1).collect();
+    assert_eq!(rows.len(), 3, "{csv}");
+    for ending in ["fe", "ff", "efbfbd"] {
+        let path = format!(
+            "\"./obj/bad-�\",grew,2,,false,false,recorded_area,unix-bytes:6f626a2f6261642d{ending}"
+        );
+        assert!(rows.iter().any(|row| row.ends_with(&path)), "{csv}");
+    }
+}
+
+#[test]
+fn comparison_csv_keeps_context_when_no_events_changed() {
+    let snapshot = with_exclusion(Builder::fs("/data").build(), "cache", false);
+    let csv = comparison_csv(&run(snapshot.clone(), snapshot));
+    assert_eq!(
+        csv.split_once("\r\n").unwrap().1,
+        "2023-11-14T22:13:20Z,2023-11-14T22:13:20Z,\"\",,,,false,false,shared_area,\r\n"
+    );
+    assert_eq!(csv_delta_sum(&csv), 0);
+}
+
 #[test]
 fn different_exclusions_keep_the_intersection_even_when_one_scan_is_partial() {
     let mut old = Builder::fs("/data");

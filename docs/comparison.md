@@ -112,6 +112,32 @@ The difference of known sums is never presented as a full result.
 Logical sizes work everywhere. Allocated sizes are compared only when both
 results measured them, and per object only where both values are known.
 
+## Exporting changes as CSV
+
+When a desktop comparison is ready, choose **Export comparison to CSV**. The
+report covers the whole comparison, regardless of filters or view, and counts
+logical bytes. Open the UTF-8, comma-separated file in a spreadsheet or share
+it on its own. Each row includes the UTC capture times in Before/After order.
+
+The report uses the display names relative to the compared root, prefixed with
+`./`. A change at the root itself uses `.`. Where a filesystem path contains
+the replacement character `�`, `native_relative_path` gives its exact relative
+bytes (`unix-bytes:`) or UTF-16 units (`windows-utf16:`) in hex. `missing_now`
+records observed absence in After based on a complete listing of the parent.
+Its delta measures the change between the two recorded observations.
+
+Sum `confirmed_logical_delta_bytes` to get the comparison's confirmed net
+change. A change with an uncertain part includes an `uncertainty_reason`.
+Its delta cell is empty if it contributes no measurable bytes. An incompletely
+listed matched folder has its own `listing_incomplete` row with an empty
+delta. Changes to its observed descendants contribute their own deltas.
+
+`before_partial` and `after_partial` flag partial captures independently.
+With folder exclusions, `scope` is `shared_area` and rows cover the
+intersection of the two scans. Otherwise `scope` is `recorded_area`.
+For a comparison with no change events, one row carries only this context and
+the capture times.
+
 ## Limits and budgets
 
 Opening and comparing run on a background thread, one at a time. Up to two
@@ -132,6 +158,8 @@ exclusions it also accounts for native rule keys and per-node coverage. It refus
 with a memory message before allocating when the estimate exceeds the allowance.
 A refused open or comparison leaves every opened result available. The `memory`
 object in a file describes its source scan and is never used as a local limit.
+The allowance includes the comparison and its snapshots during a CSV save,
+even after the comparison is closed or replaced on screen.
 
 Opening a file for one side, closing a file, choosing another source or
 swapping the direction discards the diff and the same-area confirmation. A new

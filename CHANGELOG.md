@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Export a finished desktop comparison as CSV with logical byte changes,
+  relative paths, and partial-scan and shared-area information.
+
 ## v0.3.5 — 2026-11-23
 
 - Add exact root-relative folder exclusions to desktop scans. Show skipped

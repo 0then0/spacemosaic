@@ -224,6 +224,8 @@
   "cmp_show_baseline": "Show in Before",
   "cmp_show_current": "Show in After",
   "cmp_exit": "Exit comparison",
+  "cmp_export_csv": "Export comparison to CSV",
+  "cmp_export_csv_help": "Includes logical size changes across the entire comparison, regardless of filters.",
   "cmp_col_status": "Status",
   "cmp_col_before": "Before",
   "cmp_col_now": "Now",

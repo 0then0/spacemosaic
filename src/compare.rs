@@ -14,6 +14,7 @@ use crate::{
 };
 use std::{
     collections::VecDeque,
+    io::{self, Write},
     mem::size_of,
     sync::{
         Arc,
@@ -82,6 +83,17 @@ impl Status {
             Self::TypeChanged => "cmp_type_changed",
         }
     }
+    const fn csv_code(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Removed => "missing_now",
+            Self::Grew => "grew",
+            Self::Shrank => "shrank",
+            Self::SameSize => "same_size",
+            Self::Unknown => "change_unknown",
+            Self::TypeChanged => "type_changed",
+        }
+    }
     /// Leading symbol that duplicates the status text for quick scanning.
     pub const fn symbol(self) -> &'static str {
         match self {
@@ -123,6 +135,18 @@ impl Reason {
             Self::ListingIncomplete => "cmp_reason_listing_incomplete",
             Self::PartialContent => "cmp_reason_partial",
         })
+    }
+    const fn csv_code(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::SizeUnknown => "size_unknown",
+            Self::SizeOverflow => "size_overflow",
+            Self::BaselineNotObserved => "baseline_not_observed",
+            Self::CurrentNotObserved => "current_not_observed",
+            Self::AmbiguousName => "ambiguous_name",
+            Self::ListingIncomplete => "listing_incomplete",
+            Self::PartialContent => "partial_content",
+        }
     }
 }
 
@@ -491,19 +515,29 @@ impl Children {
 /// are opaque, so their reported name is the only available key.
 fn child_key(result: &ScanResult, mode: Encoding, parent: usize, child: usize) -> &str {
     let node = &result.nodes[child];
-    let tail = match mode {
+    native_tail(
+        mode,
+        &result.nodes[parent].native_locator,
+        &node.native_locator,
+    )
+    .unwrap_or(&node.name)
+}
+
+fn native_tail<'a>(mode: Encoding, base: &str, locator: &'a str) -> Option<&'a str> {
+    match mode {
+        Encoding::Unix => {
+            let tail = locator.strip_prefix(base)?;
+            Some(tail.strip_prefix("2f").unwrap_or(tail))
+        }
+        Encoding::Windows => {
+            let tail = locator.strip_prefix(base)?;
+            Some(
+                tail.strip_prefix("005c")
+                    .or_else(|| tail.strip_prefix("002f"))
+                    .unwrap_or(tail),
+            )
+        }
         Encoding::Opaque => None,
-        _ => node
-            .native_locator
-            .strip_prefix(result.nodes[parent].native_locator.as_str()),
-    };
-    match (mode, tail) {
-        (Encoding::Unix, Some(tail)) => tail.strip_prefix("2f").unwrap_or(tail),
-        (Encoding::Windows, Some(tail)) => tail
-            .strip_prefix("005c")
-            .or_else(|| tail.strip_prefix("002f"))
-            .unwrap_or(tail),
-        _ => &node.name,
     }
 }
 
@@ -1210,6 +1244,19 @@ impl Comparison {
         names.reverse();
         names.join("/")
     }
+    fn native_relative_path(&self, index: usize) -> Option<String> {
+        let diff = &self.nodes[index];
+        let (result, node) = if let Some(new) = diff.new {
+            (&self.current, new)
+        } else {
+            (&self.baseline, diff.old?)
+        };
+        let root = &result.nodes[0].native_locator;
+        let path = &result.nodes[node as usize].native_locator;
+        let tail = native_tail(encoding(root), root, path)?;
+        let (prefix, _) = root.split_once(':')?;
+        Some(format!("{prefix}:{tail}"))
+    }
     /// The status shown for an event row: a directory that is only an event
     /// because a listing was incomplete reports Unknown, not its subtree status.
     pub fn event_status(&self, index: usize, dimension: Dimension) -> Status {
@@ -1219,6 +1266,77 @@ impl Comparison {
         } else {
             node.status(dimension)
         }
+    }
+    /// Stream a CSV report of logical size changes across the compared area.
+    pub fn write_csv(&self, mut writer: impl Write) -> io::Result<()> {
+        writer.write_all(
+            concat!(
+                "before_utc,after_utc,relative_path,status,confirmed_logical_delta_bytes,",
+                "uncertainty_reason,before_partial,after_partial,scope,native_relative_path\r\n"
+            )
+            .as_bytes(),
+        )?;
+        let before = crate::i18n::timestamp_for_export(self.baseline.started_unix_seconds);
+        let after = crate::i18n::timestamp_for_export(self.current.started_unix_seconds);
+        let before_partial = self.limitations.contains(&Limitation::BaselinePartial);
+        let after_partial = self.limitations.contains(&Limitation::CurrentPartial);
+        let scope = if self.limitations.iter().any(|limitation| {
+            matches!(
+                limitation,
+                Limitation::SharedExclusions | Limitation::DifferentExclusions
+            )
+        }) {
+            "shared_area"
+        } else {
+            "recorded_area"
+        };
+        let mut write_row = |path: &str, status: &str, delta: &str, reason: &str, native: &str| {
+            write!(
+                writer,
+                "{before},{after},\"{path}\",{status},{delta},{reason},{before_partial},{after_partial},{scope},{native}\r\n"
+            )
+        };
+        let dimension = Dimension::Logical;
+        let mut has_changes = false;
+        for (index, node) in self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.is_event())
+        {
+            let status = self.event_status(index, dimension);
+            if status == Status::SameSize {
+                continue;
+            }
+            let reason = node.reason(dimension);
+            let confirmed = node.confirmed(dimension);
+            // An incomplete container is an unknown listing event. Its confirmed
+            // amount belongs to the children, which are written separately.
+            let delta = if status == Status::Unknown || (confirmed == 0 && reason != Reason::None) {
+                String::new()
+            } else {
+                confirmed.to_string()
+            };
+            // The dot prefix makes even a formula-like name a literal relative path.
+            let path = if index == 0 {
+                ".".to_owned()
+            } else {
+                format!("./{}", self.path(index).replace('"', "\"\""))
+            };
+            // The lossless suffix distinguishes lossy names from each other and
+            // from a filename containing a literal replacement character.
+            let native = if path.contains('\u{fffd}') {
+                self.native_relative_path(index).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            write_row(&path, status.csv_code(), &delta, reason.csv_code(), &native)?;
+            has_changes = true;
+        }
+        if !has_changes {
+            write_row("", "", "", "", "")?;
+        }
+        Ok(())
     }
     /// Event rows matching a status filter and a case-insensitive name query.
     pub fn events(

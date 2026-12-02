@@ -111,6 +111,8 @@ pub struct ExplorerApp {
     mobile_busy: bool,
     notice: Option<&'static str>,
     export: Option<mpsc::Receiver<crate::mobile::ExportOutcome>>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    export_comparison: std::sync::Weak<crate::compare::Comparison>,
     map: treemap::MapState,
     #[cfg(any(target_os = "android", target_os = "ios"))]
     native_settings: Option<(Appearance, usize)>,

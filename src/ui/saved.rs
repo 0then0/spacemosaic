@@ -237,9 +237,17 @@ impl ExplorerApp {
         self.changes.clear();
     }
     /// Estimated bytes the session retains: every distinct open result, the
-    /// indexes over the one on screen and any finished comparison. Memory work on
-    /// saved results is admitted against this together with the new allocation.
+    /// indexes over the one on screen and any finished or exporting comparison.
+    /// Memory work on saved results is admitted against this and the new allocation.
     pub(super) fn held_bytes(&self) -> usize {
+        let active = self.changes.comparison.as_ref();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let exporting = self
+            .export_comparison
+            .upgrade()
+            .filter(|exporting| active.is_none_or(|active| !Arc::ptr_eq(active, exporting)));
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let exporting: Option<Arc<Comparison>> = None;
         let mut seen: Vec<*const ScanResult> = Vec::new();
         let mut total = 0_usize;
         for result in [
@@ -247,6 +255,8 @@ impl ExplorerApp {
             self.saved.as_ref().map(|s| &s.result),
             self.second.as_ref().map(|s| &s.result),
             self.result.as_ref(),
+            exporting.as_ref().map(|comparison| &comparison.baseline),
+            exporting.as_ref().map(|comparison| &comparison.current),
         ]
         .into_iter()
         .flatten()
@@ -260,7 +270,7 @@ impl ExplorerApp {
         if let Some(result) = &self.result {
             total = total.saturating_add(crate::import::index_bytes(result.nodes.len()));
         }
-        if let Some(comparison) = &self.changes.comparison {
+        for comparison in [active, exporting.as_ref()].into_iter().flatten() {
             total = total.saturating_add(comparison.retained_bytes());
         }
         total
@@ -1703,7 +1713,29 @@ impl ExplorerApp {
             });
     }
 
-    /// Header of the comparison: direction, exit.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn comparison_export_button(&mut self, ui: &mut egui::Ui) {
+        let Some(comparison) = &self.changes.comparison else {
+            return;
+        };
+        if ui
+            .add_enabled(
+                self.export.is_none(),
+                egui::Button::new(t_key(self.language, "cmp_export_csv")),
+            )
+            .on_hover_text(t_key(self.language, "cmp_export_csv_help"))
+            .clicked()
+        {
+            let retained = Arc::downgrade(comparison);
+            let comparison = comparison.clone();
+            if self.save_desktop_export("spacemosaic-comparison.csv", "csv", move |path| {
+                scan::write_export_file(path, |writer| comparison.write_csv(writer))
+            }) {
+                self.export_comparison = retained;
+            }
+        }
+    }
+
     fn change_header(&mut self, ui: &mut egui::Ui) {
         let language = self.language;
         let t = |key| i18n::text(language, key);
@@ -1715,6 +1747,8 @@ impl ExplorerApp {
             if ui.button(t("compare_swap")).clicked() {
                 self.swap_direction();
             }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            self.comparison_export_button(ui);
         });
         if self.changes.comparison.is_some() && self.view == View::Changes {
             // The comparison is dropped whenever an operand changes, so these are its sides.
@@ -1853,6 +1887,13 @@ impl ExplorerApp {
                 .show(ui, |ui| self.compare_setup(ui));
             return;
         };
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            self.comparison_export_button(ui);
+            if let Some(notice) = self.notice {
+                ui.label(t(notice));
+            }
+        }
         self.refresh_changes();
         let dimension = self.dimension();
         let totals = comparison.totals(dimension);

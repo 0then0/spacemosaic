@@ -224,6 +224,8 @@
   "cmp_show_baseline": "In „Vorher“ anzeigen",
   "cmp_show_current": "In „Nachher“ anzeigen",
   "cmp_exit": "Vergleich beenden",
+  "cmp_export_csv": "Vergleich als CSV exportieren",
+  "cmp_export_csv_help": "Enthält Änderungen der logischen Größe im gesamten Vergleich, unabhängig von Filtern.",
   "cmp_col_status": "Status",
   "cmp_col_before": "Vorher",
   "cmp_col_now": "Jetzt",

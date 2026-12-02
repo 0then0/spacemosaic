@@ -1745,6 +1745,10 @@ fn comparison_renders_labelled_statuses_in_all_languages_themes_sizes_and_text_s
                 let output = frame_at(&mut app, &context, vec![], size);
                 let texts = rendered_texts(&output).join("\n");
                 let t = |key| i18n::text(language, key);
+                assert_eq!(
+                    texts.contains(t("cmp_export_csv")),
+                    cfg!(not(any(target_os = "android", target_os = "ios")))
+                );
                 // The grew row and the missing row carry text labels, not only colors.
                 assert!(texts.contains(t("cmp_grew")), "{language} {size:?} {zoom}");
                 assert!(
@@ -2661,6 +2665,7 @@ fn two_exported_scans_of_one_folder_compare_after_the_app_is_closed_and_reopened
     }
     // The recorded identity of one real folder matches; nothing needs confirming.
     assert!(!setup.contains(i18n::text(0, "compare_confirm_scope")));
+    assert!(!setup.contains(i18n::text(0, "cmp_export_csv")));
     start_and_settle(&mut app, size);
     let comparison = app.changes.comparison.clone().expect("comparison");
     let totals = comparison.totals(Dimension::Logical);
@@ -3158,6 +3163,33 @@ fn a_diff_that_does_not_fit_leaves_both_files_open_and_a_larger_allowance_succee
     assert!(app.changes.comparison.is_some() && app.changes.failure.is_none());
     // A finished diff counts as held, so a third file must fit beside it.
     assert!(app.held_bytes() >= held + app.changes.comparison.as_ref().unwrap().retained_bytes());
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[test]
+fn comparison_export_counts_its_diff_and_closed_snapshot_in_the_memory_allowance() {
+    let (_files, work) = files_directory("export-held-diff");
+    let (before, after) = macos_pair(&work);
+    let size = egui::vec2(1180.0, 900.0);
+    let mut app = reopened(&before, &after, size);
+    app.open_changes();
+    start_and_settle(&mut app, size);
+
+    // Keep the worker's reference alive across changes to the comparison view.
+    let export = app.changes.comparison.clone().unwrap();
+    let held = app.held_bytes();
+    app.export_comparison = Arc::downgrade(&export);
+    assert_eq!(app.held_bytes(), held, "the visible diff is counted once");
+
+    app.swap_direction();
+    assert!(app.changes.comparison.is_none());
+    assert_eq!(app.held_bytes(), held, "the worker still retains the diff");
+
+    app.close_saved(View::Saved);
+    let while_exporting = app.held_bytes();
+    let worker_only = export.retained_bytes() + export.baseline.retained_bytes();
+    drop(export);
+    assert_eq!(app.held_bytes() + worker_only, while_exporting);
 }
 
 #[test]
