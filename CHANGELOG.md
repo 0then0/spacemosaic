@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.6 — 2026-12-02
 
 - Export a finished desktop comparison as CSV with logical byte changes,
   relative paths, and partial-scan and shared-area information.

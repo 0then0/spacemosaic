@@ -1,4 +1,4 @@
-SpaceMosaic v0.3.5 — third-party notices
+SpaceMosaic v0.3.6 — third-party notices
 
 Scope: Cargo dependencies resolved across Windows, macOS, Linux, Android, and
 iOS, including build dependencies and conservatively included optional and
@@ -1102,6 +1102,11 @@ Declared license: MIT
 Upstream: https://github.com/madsmtm/objc2
 madsmtm/objc2@e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt: notice 29
 
+objc2-uniform-type-identifiers 0.3.2
+Declared license: Zlib OR Apache-2.0 OR MIT
+Upstream: https://github.com/madsmtm/objc2
+madsmtm/objc2@7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md: notice 30
+
 objc2-user-notifications 0.2.2
 Declared license: MIT
 Upstream: https://github.com/madsmtm/objc2
@@ -1205,12 +1210,6 @@ Upstream: https://github.com/smol-rs/polling
 LICENSE-APACHE: notice 6
 LICENSE-MIT: notice 2
 
-pollster 0.4.0
-Declared license: Apache-2.0/MIT
-Upstream: https://github.com/zesterer/pollster
-LICENSE-APACHE: notice 6
-LICENSE-MIT: notice 118
-
 pollster 1.0.1
 Declared license: Apache-2.0/MIT
 Upstream: https://github.com/zesterer/pollster
@@ -1301,7 +1300,7 @@ Upstream: https://github.com/ebkalderon/renderdoc-rs
 LICENSE-APACHE: notice 6
 LICENSE-MIT: notice 127
 
-rfd 0.17.2
+rfd 0.18.0
 Declared license: MIT
 Upstream: https://github.com/PolyMeilex/rfd
 LICENSE: notice 128
