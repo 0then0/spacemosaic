@@ -6,44 +6,23 @@ The owner supplies and retains the signing key; builds never generate a release
 key. A compatible update needs the same signing identity and a higher
 `versionCode`. Do not replace or rotate that key as part of routine builds.
 
-## Published APK compatibility
+## APK compatibility
 
-Audit on 2026-10-27, using Android SDK Build Tools 36.0.0 `apksigner verify
---verbose --print-certs` and `aapt dump badging` on the GitHub Release assets:
+The published alpha.2 and alpha.3 debug APKs use application ID `dev.spacemosaic`
+with different signing certificates. The release key introduced in v0.1.0 is a
+third identity. Use the Android metadata attached to each
+[GitHub release](https://github.com/0then0/spacemosaic/releases), or inspect
+the APK with `apksigner verify --print-certs`, to check its identity.
 
-- `v0.1.0-alpha.1`: no Android APK was published.
-- `v0.1.0-alpha.2/spacemosaic-debug.apk`: application ID `dev.spacemosaic`,
-  versionCode `2`, versionName `0.1.0-alpha.2`, certificate subject
-  `C=US, O=Android, CN=Android Debug`, certificate SHA-256
-  `45c92146e66880ce6c2b40acd16255cf3d574a6604d1e7ff9f0eadf58108f86a`.
-- `v0.1.0-alpha.3/spacemosaic-debug.apk`: application ID `dev.spacemosaic`,
-  versionCode `3`, versionName `0.1.0-alpha.3`, certificate subject
-  `C=US, O=Android, CN=Android Debug`, certificate SHA-256
-  `ee5d62d7ac79b8ee68975df2e861fdfa49a5cb795ab6a6fb500c4208911b23fd`.
-
-Both APKs passed signature verification (v2). Their certificates differ, so
-alpha.3 cannot update alpha.2 in place. No pair of published Android versions
-currently shares a signing identity. Certificate subjects alone do not identify
-a key. This audit read public APK certificates, not private keystores.
-
-The owner-provided signing workflow [40549621223](https://github.com/0then0/spacemosaic/actions/runs/40549621223)
-successfully built a release-signed APK with versionName `0.1.0-alpha.3`, code `4`,
-and certificate SHA-256
-`2ac32743e1923d1dd6dc13d83e56b489becd0b8785dc1bee01fc27e66cd4e3da`.
-This is a CI artifact, distinct from the published alpha.3 debug APK.
-Version 0.1.0 uses this same identity and code `5`; retain that key for future updates.
-
-The release signing identity cannot update either published debug APK.
-Users must explicitly uninstall the old application once and install the new
-release. Uninstalling deletes application settings and retained SAF URI grants;
-users must select their folders again. Export any wanted results first. Files
-in the selected folders are not deleted by SpaceMosaic. No build or migration
-script uninstalls the application or clears user data automatically.
+Switching from either alpha debug APK to a release APK requires uninstalling the
+debug build. Export wanted snapshots first. Uninstalling clears application
+settings and retained folder grants. Select folders again after installing the
+release APK.
 
 ## Local builds
 
-Use the Rust, JDK 17, SDK 36, Build Tools 36.0.0, NDK and cargo-ndk versions in
-[README](../README.md#mobile-development). Keep `Cargo.lock` and the Gradle wrapper.
+Follow the [Android build prerequisites](building.md#android). Keep
+`Cargo.lock` and the Gradle wrapper.
 Debug development and PR builds require no signing credentials:
 
 ```sh
@@ -60,8 +39,7 @@ For release builds, provide these environment variables explicitly:
 - `SPACEMOSAIC_ANDROID_CERT_SHA256`: expected certificate SHA-256, independently
   recorded by the owner; 64 hexadecimal digits, with optional colons.
 - `SPACEMOSAIC_ANDROID_PREVIOUS_VERSION_CODE`: highest code already distributed,
-  including debug and previously shared signed builds (`4` after the signed
-  CI build linked below).
+  including debug and previously shared signed builds.
 
 Supply passwords through a password manager or silent shell input. Do not put
 values in command arguments, tracked files, terminal transcripts, shell history,
@@ -89,8 +67,7 @@ version metadata only). A failed build must not be distributed; old files in
 
 `versionName` is read from the root Cargo package version. Android's separate
 counter is `spacemosaicVersionCode` in `mobile/android/gradle.properties`;
-version 0.1.0 uses code `5`, following the signed CI build with code `4`. Increase it for each
-new distributed APK, even for prereleases or rebuilds with a new version name.
+increase it for each distributed APK, including prereleases and rebuilds.
 Never reset it when moving from alpha to stable. Update the Cargo version and
 versioned license notices together before the next release. The script requires
 the counter to exceed the explicitly supplied previous code. The owner must
@@ -99,7 +76,7 @@ check that previous code against all existing distribution channels.
 Keep encrypted offline backups of the keystore, alias and passwords in separate
 secure locations, and record the public certificate fingerprint independently.
 Verify recovery before depending on the key. Losing it can make future in-place
-updates impossible. No production key has been created by this implementation.
+updates impossible.
 
 ## GitHub Actions
 
@@ -129,15 +106,9 @@ do not convert this workflow into `pull_request_target` or `workflow_run`.
 
 Download the `android-release` artifact, verify its fingerprint and SHA-256,
 and attach those exact files to the intended GitHub Release through the existing
-manual release process. Do not attach the `android-debug` artifact as a release
-APK. These instructions do not configure secrets or publish anything.
+manual release process. Attach only the signed and verified release artifacts.
 
 ## Upgrade verification on a disposable emulator
-
-The user has confirmed SpaceMosaic works relatively stably on Pixel 8 with
-Android 17. That is runtime evidence, not a signing, upgrade, screen-reader or
-all-provider acceptance test. No Android runtime is installed in the local
-signing-audit environment, so an in-place update has **not** been runtime-verified.
 
 Use a disposable emulator with no personal data. Build A and B from disposable
 source copies with codes `6` and `7`, respectively (edit the same Gradle property),

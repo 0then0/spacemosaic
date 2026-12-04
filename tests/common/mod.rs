@@ -145,6 +145,21 @@ impl Builder {
     pub fn file(&mut self, parent: usize, name: &str, size: u64) -> usize {
         self.file_raw(parent, name.as_bytes(), Some(size))
     }
+    pub fn file_with_allocation(
+        &mut self,
+        parent: usize,
+        name: &str,
+        size: u64,
+        allocated: Option<u64>,
+    ) -> usize {
+        let index = self.file(parent, name, size);
+        self.nodes[index].allocated = Measure {
+            known: allocated.unwrap_or_default(),
+            unknown: u64::from(allocated.is_none()),
+            overflow: false,
+        };
+        index
+    }
     pub fn unknown_file(&mut self, parent: usize, name: &str) -> usize {
         self.file_raw(parent, name.as_bytes(), None)
     }

@@ -1,8 +1,8 @@
 # Architecture
 
-SpaceMosaic is one Rust crate with platform bridges. Storage metadata, result
-processing, geometry, and rendering have separate responsibilities without a
-multi-crate framework.
+SpaceMosaic uses one Rust crate and platform bridges. The Rust code handles
+storage metadata, result processing, geometry, and rendering. The native
+bridges provide platform storage access and mobile controls.
 
 ## Rust modules
 
@@ -42,6 +42,21 @@ Schema 3 adds explicit memory stop reasons and diagnostics; schema 2 adds scope 
 remain readable and receive a generic resource-limit explanation. Cancellation
 continues to use the separate `cancelled` flag. These machine fields do not
 depend on the UI language.
+
+On Windows, the scanner uses a metadata-only handle opened with
+`FILE_FLAG_OPEN_REPARSE_POINT` and `FILE_FLAG_OPEN_NO_RECALL`. It skips reparse
+points and offline or recall-marked files for allocation. The handle must have
+a local volume GUID path and report NTFS before its allocation is queried.
+For an ordinary stream, the `FileStandardInfo` query returns the space
+allocated to the stream in `AllocationSize`. For compressed streams, the
+`FileCompressionInfo` query returns the space occupied by the compressed data in
+`CompressedFileSize`. For sparse streams, the same field reports the space
+allocated to the stream's regions, with holes contributing zero.
+A successful zero is a measured value. These observations describe the file's
+data stream and are counted per path. See
+[FILE_STANDARD_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_standard_info),
+[volume GUID paths](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew), and
+[MS-FSA FileCompressionInformation](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/484bc722-6440-49a0-982a-9ba27cddf513).
 
 The UI caches filtered rows and map membership when navigation or filters
 change. Search input is debounced for 200 ms; clearing it skips the debounce.
@@ -122,11 +137,9 @@ this project does not claim platform-wide accessibility conformance.
 
 ## Dependency updates
 
-The toolchain is pinned to Rust 1.99.1. The egui family is pinned to 0.36.2;
-fastframe is pinned to commit `2b04c0eed57e450461a5bef61fdebc93ed7d7226`.
-Only `fastframe-i18n` is used, for system-language detection and BCP 47 tags.
-No fastframe shell, tray, updater, or system-font discovery module is included.
-Desktop-only and mobile-only dependencies are target-specific.
+See [the toolchain pin](../rust-toolchain.toml) and the [Cargo manifest](../Cargo.toml)
+for Rust, eframe, and target-specific dependencies. The manifest pins
+`fastframe-i18n` to a commit for system-language detection and BCP 47 tags.
 
 For a fastframe update, review the relevant upstream module, MSRV, and egui
 versions; change the immutable commit and lockfile together. Run `cargo tree
@@ -145,7 +158,7 @@ The current wrapper JAR comes from Gradle v8.13.0, SHA-256
 
 ## Reference APIs
 
-- [eframe 0.36.2](https://docs.rs/eframe/0.36.2/eframe/)
+- [eframe API](https://docs.rs/eframe/)
 - [fastframe](https://fastframe.dev/)
 - [Android Storage Access Framework](https://developer.android.com/training/data-storage/shared/documents-files)
 - [Apple directory access](https://developer.apple.com/documentation/uikit/providing-access-to-directories)

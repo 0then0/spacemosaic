@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Measure allocated space for regular, compressed, and sparse files on local
+  NTFS in the Windows desktop app. View both sizes in object details and compare
+  allocated sizes in saved JSON snapshots.
+
 ## v0.3.6 — 2026-12-02
 
 - Export a finished desktop comparison as CSV with logical byte changes,

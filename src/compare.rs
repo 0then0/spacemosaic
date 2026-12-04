@@ -325,7 +325,14 @@ pub fn is_partial(result: &ScanResult) -> bool {
     result.cancelled || result.limited || !result.nodes[0].complete
 }
 pub fn allocated_measured(result: &ScanResult) -> bool {
-    result.nodes[0].allocated.known > 0 || result.nodes[0].allocated.unknown == 0
+    let total = result.nodes[0].allocated;
+    // A partial total of zero can include confirmed zero-byte files.
+    total.known > 0
+        || total.unknown == 0
+        || result
+            .nodes
+            .iter()
+            .any(|node| node.kind == Kind::File && node.allocated.determined())
 }
 /// Listing completeness of one directory. Schema 1 never recorded it; there only
 /// a fully complete subtree proves a complete listing.

@@ -7,7 +7,7 @@ case "$mode" in debug|release) ;; *) echo 'Usage: build-android.sh [debug|releas
 python3 scripts/android_distribution.py preflight "$mode"
 : "${ANDROID_HOME:?Set ANDROID_HOME to an Android SDK with platform 36 and build-tools 36.0.0}"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/29.0.14206865}"
-command -v cargo-ndk >/dev/null || { echo 'Install cargo-ndk 4.1.2 first (see README).' >&2; exit 1; }
+command -v cargo-ndk >/dev/null || { echo 'Install cargo-ndk 4.1.2 first (see docs/building.md#android).' >&2; exit 1; }
 test -d "$ANDROID_HOME/platforms/android-36" || { echo 'Android SDK platform 36 is missing.' >&2; exit 1; }
 cargo ndk -t arm64-v8a -t x86_64 -o mobile/android/app/src/main/jniLibs build --locked --release --lib
 mkdir -p mobile/android/app/src/main/assets/licenses

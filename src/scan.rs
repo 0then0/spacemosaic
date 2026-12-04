@@ -14,9 +14,13 @@ use std::{
 
 mod exclusions;
 mod hard_links;
+#[cfg(windows)]
+mod windows;
 pub use exclusions::{Exclusions, FolderExclusion, InvalidExclusionPath};
 pub(crate) use exclusions::{MAX_EXCLUSION_PATH_BYTES, NativeExclusions, normalized_rules};
 pub use hard_links::{HardLinkGroup, HardLinkGroups};
+#[cfg(windows)]
+use windows::is_link;
 
 const TRACK_HARD_LINKS: bool = cfg!(all(
     unix,
@@ -251,17 +255,11 @@ fn device(metadata: &fs::Metadata) -> Option<u64> {
 fn device(_: &fs::Metadata) -> Option<u64> {
     None
 }
+#[cfg(not(windows))]
 fn is_link(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    {
-        metadata.file_type().is_symlink()
-    }
+    metadata.file_type().is_symlink()
 }
+#[cfg(not(windows))]
 fn allocated(metadata: &fs::Metadata) -> Option<u64> {
     #[cfg(unix)]
     {
@@ -285,8 +283,13 @@ fn classify(node: &mut Node, metadata: &fs::Metadata) -> Option<hard_links::Obse
         node.listing_complete = Some(false);
     } else if metadata.is_file() {
         node.kind = Kind::File;
-        node.logical = Measure::value(Some(metadata.len()));
-        node.allocated = Measure::value(allocated(metadata));
+        #[cfg(windows)]
+        let (logical, allocated) =
+            windows::file_sizes(node.path.as_deref().expect("local path"), metadata);
+        #[cfg(not(windows))]
+        let (logical, allocated) = (metadata.len(), allocated(metadata));
+        node.logical = Measure::value(Some(logical));
+        node.allocated = Measure::value(allocated);
         node.complete = true;
         #[cfg(unix)]
         {
@@ -634,8 +637,8 @@ pub fn scan(
                 stop(&mut result, parent, reason);
                 break 'walk;
             }
-            let child_path = match entry {
-                Ok(entry) => entry.path(),
+            let entry = match entry {
+                Ok(entry) => entry,
                 Err(error) => {
                     let before = node_heap(&result.nodes[parent]);
                     fail(&mut result.nodes[parent], io_code(&error));
@@ -645,6 +648,10 @@ pub fn scan(
                     continue;
                 }
             };
+            let child_path = entry.path();
+            #[cfg(windows)]
+            let metadata = windows::child_metadata(&entry, &child_path);
+            #[cfg(not(windows))]
             let metadata = fs::symlink_metadata(&child_path);
             if !result.exclusions.is_empty()
                 && metadata.as_ref().is_ok_and(|m| m.is_dir() && !is_link(m))

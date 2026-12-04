@@ -3,10 +3,18 @@
 Use English for issues, pull requests, documentation, code comments, and commit
 messages. Interface translations belong in the seven bundled JSON catalogs.
 
-## Development environment
+## Get started
 
-Install the toolchain specified in `rust-toolchain.toml`. Use the committed
-lockfile and avoid updating unrelated dependencies.
+Check the [open issues](https://github.com/0then0/spacemosaic/issues) before
+reporting a problem or proposing a change. For a bug report, include the app
+version, platform, expected behavior, and steps using a disposable folder.
+Report vulnerabilities through the [security policy](SECURITY.md).
+
+Fork and clone the repository, then follow [Build from source](docs/building.md).
+The guide covers the pinned toolchain and platform prerequisites. Use the
+committed lockfile for local builds.
+
+## Development checks
 
 ```sh
 cargo fmt --all --check
@@ -17,9 +25,7 @@ cargo build --release --locked
 
 The optional `gui` feature is enabled by default. Core storage and geometry
 tests also run with `cargo test --locked --no-default-features`.
-Mobile prerequisites and build commands are documented in the README.
-On macOS, GUI builds use Xcode Command Line Tools to compile the small AppKit
-icon bridge; core-only builds and other platforms do not compile it.
+See [Testing SpaceMosaic](docs/testing.md) for package and runtime checks.
 
 The icon source is `assets/icon.svg`; keep its checked-in 1024×1024 RGBA export,
 `assets/icon.png`, the Windows `assets/icon.ico`, and Android adaptive vector
@@ -47,9 +53,9 @@ All interface strings must have nonempty entries in `en`, `ru`, `es`, `de`,
 `fr`, `ja`, and `pt-BR`. Keep machine-readable keys, paths, and export numbers
 independent of display language. Check long labels and large text in both themes.
 
-Use Conventional Commits in English: `feat`, `fix`, `refactor`, `chore`, `docs`,
- or `test`. Explain the user-visible result and actual validation in each pull
-request. Distinguish build success from simulator launch and device testing.
+Use Conventional Commits in English, with types such as `feat`, `fix`, `docs`,
+and `test`. In a pull request, explain the user-visible result and list the
+checks you ran. Report build, simulator, and device results separately.
 
 ## Dependencies
 

@@ -1,7 +1,6 @@
 # Security policy
 
-SpaceMosaic is pre-release software. Security fixes target the current main
-branch; no stable release series or response-time guarantee is established.
+Security fixes target the `main` branch.
 
 ## Reporting a vulnerability
 
@@ -17,12 +16,10 @@ files, execute user-defined commands, upload metadata, or request all-files
 access on Android. Native providers control the scope available to the app.
 A cloud provider may use its own network connection to answer metadata queries.
 
-JSON exports include file names, display paths, and lossless native path
-representations. CSV exports contain file-type summaries and protect extension
-fields against spreadsheet formula interpretation. Treat exports and screenshots
-as potentially private information.
+JSON snapshots include file names, display paths, and lossless native path
+representations. Comparison CSV exports include relative paths. File-type CSV
+summaries escape extension fields for spreadsheet use. Treat exports and
+screenshots as potentially private information.
 
 Do not commit tokens, private keys, debug or release keystores, certificates,
-or provisioning profiles. Dependabot security updates are not disabled by the
-repository configuration. Repository administrators control GitHub security
-alerts and private reporting availability.
+or provisioning profiles.

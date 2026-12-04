@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 import zipfile
+from urllib.parse import unquote, urlsplit
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 VERSION = re.search(r'^version = "([^"\n]+)"$', (ROOT / "Cargo.toml").read_text(), re.MULTILINE)[1]
@@ -39,6 +40,17 @@ class PortablePackageTests(unittest.TestCase):
             for member in archive.namelist():
                 self.assertFalse(member.startswith("/"))
                 self.assertNotIn("..", pathlib.PurePosixPath(member).parts)
+
+    def test_readme_relative_links_resolve_inside_archive(self):
+        with zipfile.ZipFile(DIST / f"{NAME}.zip") as archive:
+            readme = archive.read(f"{NAME}/README.md").decode("utf-8")
+            files = set(archive.namelist())
+        for destination in re.findall(r"\]\(([^\s()]+)\)", readme):
+            link = urlsplit(destination)
+            if not link.scheme and not link.netloc and link.path:
+                with self.subTest(destination=destination):
+                    path = pathlib.PurePosixPath(NAME, unquote(link.path))
+                    self.assertIn(str(path), files)
 
     def test_manifest_covers_every_platform_format_and_matches_content(self):
         expected = {f"{NAME}.zip"}

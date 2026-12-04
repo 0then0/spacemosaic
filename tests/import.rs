@@ -5,7 +5,7 @@ use spacemosaic::{
     compare::{self, Dimension, Status},
     import::{self, ImportError, Limits},
     job, memory,
-    scan::{self, Options, Progress, ScanResult},
+    scan::{self, Measure, Options, Progress, ScanResult},
 };
 use std::{
     fs,
@@ -698,6 +698,65 @@ fn export_then_import_works_after_the_source_folder_is_gone() {
     .unwrap();
     assert_eq!(comparison.totals(Dimension::Logical).net(), 0);
     assert_eq!(comparison.scope.verdict, compare::ScopeVerdict::Matching);
+}
+
+#[test]
+fn allocation_round_trip_preserves_zero_and_partial_measurements() {
+    let mut builder = Builder::fs("/data");
+    let sparse = builder.file_with_allocation(0, "sparse.bin", 65_536, Some(0));
+    let unknown = builder.file_with_allocation(0, "unmeasured.bin", 515, None);
+    builder.file_with_allocation(0, "small.bin", 1024, Some(4096));
+    let mut snapshot = builder.build();
+    snapshot.schema_version = scan::UNFILTERED_SCHEMA_VERSION;
+    let saved = Folder::new("partial-allocation");
+    let file = saved.0.join("result.json");
+    scan::write_export(&snapshot, &file, true).unwrap();
+    let reopened = load(&fs::read(file).unwrap()).unwrap();
+
+    assert_eq!(reopened.json().unwrap(), snapshot.json().unwrap());
+    assert_eq!(reopened.nodes[sparse].allocated, Measure::default());
+    assert_eq!(reopened.nodes[sparse].logical.known, 65_536);
+    assert_eq!(reopened.nodes[unknown].allocated.known, 0);
+    assert_eq!(reopened.nodes[unknown].allocated.unknown, 1);
+    assert_eq!(reopened.nodes[unknown].logical.known, 515);
+    assert!(reopened.nodes[unknown].logical.determined());
+    assert_eq!(reopened.nodes[0].allocated.known, 4096);
+    assert_eq!(reopened.nodes[0].allocated.unknown, 1);
+    assert_eq!(
+        spacemosaic::i18n::measure(0, reopened.nodes[sparse].allocated),
+        "0 B"
+    );
+    assert_eq!(
+        spacemosaic::i18n::measure(0, reopened.nodes[unknown].allocated),
+        "Unknown (1)"
+    );
+}
+
+#[test]
+fn reopened_snapshots_show_growth_only_in_allocation() {
+    let snapshot = |allocated| {
+        let mut builder = Builder::fs("/data");
+        builder.file_with_allocation(0, "sparse.bin", 65_536, Some(allocated));
+        builder.file_with_allocation(0, "unmeasured.bin", 515, None);
+        let mut snapshot = builder.build();
+        snapshot.schema_version = scan::UNFILTERED_SCHEMA_VERSION;
+        Arc::new(load(&snapshot.json().unwrap()).unwrap())
+    };
+    let comparison =
+        compare::compare(snapshot(0), snapshot(4096), false, &AtomicBool::new(false)).unwrap();
+
+    assert!(comparison.allocated_available);
+    let sparse = comparison.nodes[find(&comparison, "sparse.bin")];
+    assert_eq!(sparse.status(Dimension::Logical), Status::SameSize);
+    assert_eq!(sparse.confirmed(Dimension::Logical), 0);
+    assert_eq!(sparse.status(Dimension::Allocated), Status::Grew);
+    assert_eq!(sparse.confirmed(Dimension::Allocated), 4096);
+    let unknown = comparison.nodes[find(&comparison, "unmeasured.bin")];
+    assert_eq!(unknown.status(Dimension::Allocated), Status::Unknown);
+    assert_eq!(comparison.totals(Dimension::Logical).net(), 0);
+    assert!(comparison.totals(Dimension::Logical).is_complete());
+    assert_eq!(comparison.totals(Dimension::Allocated).net(), 4096);
+    assert!(!comparison.totals(Dimension::Allocated).is_complete());
 }
 
 #[test]
