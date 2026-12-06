@@ -2331,8 +2331,9 @@ fn largest_modified_before_filters_the_whole_search_and_reset_keeps_size_order()
 
     let date = "2020-05-12";
     let cutoff = local_date::cutoff(date).unwrap();
-    let just_before = cutoff - Duration::from_nanos(1);
-    let just_after = cutoff + Duration::from_nanos(1);
+    // Keep the timestamps distinct at Windows SystemTime's 100 ns precision.
+    let just_before = cutoff - Duration::from_millis(1);
+    let just_after = cutoff + Duration::from_millis(1);
     let extras = search::BACKGROUND_THRESHOLD;
     let mut app = fixture();
     let result = Arc::make_mut(app.result.as_mut().unwrap());
