@@ -94,6 +94,10 @@ pub struct Node {
     pub listing_complete: Option<bool>,
     #[serde(skip)]
     pub path: Option<PathBuf>,
+    /// Last modification observed for a regular file during a live desktop scan.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[serde(skip)]
+    pub modified: Option<SystemTime>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -243,6 +247,8 @@ fn node(path: PathBuf, parent: Option<usize>) -> Node {
         error: None,
         listing_complete: None,
         path: Some(path),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        modified: None,
     }
 }
 
@@ -283,6 +289,14 @@ fn classify(node: &mut Node, metadata: &fs::Metadata) -> Option<hard_links::Obse
         node.listing_complete = Some(false);
     } else if metadata.is_file() {
         node.kind = Kind::File;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            #[cfg(windows)]
+            let modified = windows::modified(metadata);
+            #[cfg(not(windows))]
+            let modified = metadata.modified().ok();
+            node.modified = modified;
+        }
         #[cfg(windows)]
         let (logical, allocated) =
             windows::file_sizes(node.path.as_deref().expect("local path"), metadata);

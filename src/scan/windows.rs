@@ -92,6 +92,14 @@ pub(super) fn child_metadata(entry: &DirEntry, path: &Path) -> io::Result<Metada
     fs::symlink_metadata(path)
 }
 
+pub(super) fn modified(metadata: &Metadata) -> Option<std::time::SystemTime> {
+    // Filesystems without a last-write time return a zero FILETIME.
+    if metadata.last_write_time() == 0 {
+        return None;
+    }
+    metadata.modified().ok()
+}
+
 fn is_local_ntfs(handle: RawHandle) -> bool {
     // A one-unit buffer asks for the required path length. Network shares
     // have no volume GUID path, so this check fails for UNC and mapped shares.

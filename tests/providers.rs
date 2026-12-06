@@ -223,6 +223,8 @@ impl Storage for Blocked {
             error: None,
             listing_complete: None,
             path: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            modified: None,
         }
     }
     fn open_directory(&mut self, _: &str) -> Result<(), String> {

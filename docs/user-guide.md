@@ -11,6 +11,14 @@ Use the directory tree, breadcrumbs, search, **Largest files**, and file-type
 statistics to locate objects. Select an object to inspect its sizes and location.
 Use **Smaller items** to open the list represented by a grouped map tile.
 
+In **Largest files** on desktop, enter a date in **Modified before**
+(`YYYY-MM-DD`) to find files last modified before the start of that day in
+local time. Combine it with search and sort by logical size or allocated space.
+The list reports how many matching files it skipped because their modification
+date is unknown. Use **Reset date** to restore the results for the current search.
+In a compact desktop window, open **Search and sort** next to the search field
+to edit or reset the date. The filter is available for the current local scan.
+
 On desktop, add rules in **Folder exclusions** before starting or repeating a
 scan. Enter exact paths relative to the selected root, such as `.git` or
 `packages/web/node_modules`, matching each component's spelling and case.

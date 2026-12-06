@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Filter the desktop Largest files view by modification date in the current scan.
+
 ## v0.3.7 — 2026-12-04
 
 - Measure allocated space for regular, compressed, and sparse files on local

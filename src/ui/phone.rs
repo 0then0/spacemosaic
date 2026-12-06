@@ -308,6 +308,8 @@ impl ExplorerApp {
                 ui.spinner();
                 return;
             }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            self.modification_filter_status(ui);
             if self.phone_view == PhoneView::List || self.map.group.is_some() {
                 if self.navigation.page == Page::Extensions {
                     self.extension_table(ui);
@@ -326,10 +328,13 @@ impl ExplorerApp {
         let t = |key| i18n::text(language, key);
         let row_height = (ui.text_style_height(&egui::TextStyle::Body) * 2.0 + 24.0).max(64.0);
         if self.rows.is_empty() {
-            ui.label(t(if result.nodes[self.navigation.directory].complete {
-                "no_results"
-            } else {
+            let incomplete = !result.nodes[self.navigation.directory].complete;
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            let incomplete = incomplete && self.modification_filter.skipped.is_none();
+            ui.label(t(if incomplete {
                 "incomplete_directory"
+            } else {
+                "no_results"
             }));
         }
         let total = if self.allocated {
@@ -665,6 +670,8 @@ impl ExplorerApp {
                         }
                     }
                     ui.separator();
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    self.modification_filter(ui);
                     ui.label(t("sort"));
                     for (sort, key) in [(Sort::Size, "size"), (Sort::Name, "name")] {
                         if ui.selectable_value(&mut self.sort, sort, t(key)).changed() {

@@ -50,6 +50,8 @@ fn node(parent: Option<usize>, path: &str, kind: Kind, size: u64) -> Node {
         error: None,
         listing_complete: (kind == Kind::Directory).then_some(true),
         path: None,
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        modified: None,
     }
 }
 

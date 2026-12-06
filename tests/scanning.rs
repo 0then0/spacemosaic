@@ -59,6 +59,31 @@ fn recursive_aggregation_filter_sort_and_export() {
     assert_eq!(decoded.nodes[0].logical.known, 20);
     assert!(result.csv().contains("\"txt\",2,20,0,false"));
 }
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[test]
+fn file_modification_times_are_captured_only_in_the_live_result() {
+    use std::time::UNIX_EPOCH;
+
+    let fixture = Fixture::new();
+    let file = fs::File::create(fixture.0.join("old.txt")).unwrap();
+    let observed = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+    file.set_times(fs::FileTimes::new().set_modified(observed))
+        .unwrap();
+    let result = fixture.scan(Options::default());
+    assert_eq!(result.nodes[0].modified, None);
+    assert_eq!(result.nodes[1].modified, Some(observed));
+
+    file.set_times(fs::FileTimes::new().set_modified(observed + Duration::from_secs(86400)))
+        .unwrap();
+    assert_eq!(result.nodes[1].modified, Some(observed));
+    let json = result.json().unwrap();
+    let document: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert!(document["nodes"][1].get("modified").is_none());
+    let saved: scan::ScanResult = serde_json::from_slice(&json).unwrap();
+    assert_eq!(saved.nodes[1].modified, None);
+}
+
 #[test]
 fn cancellation_and_memory_limit_keep_explicit_partial_results() {
     let f = Fixture::new();

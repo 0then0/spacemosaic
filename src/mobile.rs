@@ -828,6 +828,8 @@ mod tests {
                 error: None,
                 listing_complete: None,
                 path: None,
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                modified: None,
             })
             .collect();
         ScanResult {

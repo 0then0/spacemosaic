@@ -94,14 +94,15 @@ impl ExplorerApp {
                 .color(theme::accent(ui.visuals().dark_mode)),
         );
         if self.rows.is_empty() {
-            ui.label(t(
-                if !result.nodes[self.navigation.directory].complete && self.search.query.is_empty()
-                {
-                    "incomplete_directory"
-                } else {
-                    "no_results"
-                },
-            ));
+            let incomplete =
+                !result.nodes[self.navigation.directory].complete && self.search.query.is_empty();
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            let incomplete = incomplete && self.modification_filter.skipped.is_none();
+            ui.label(t(if incomplete {
+                "incomplete_directory"
+            } else {
+                "no_results"
+            }));
             return;
         }
         let tree = self.navigation.page == Page::Directory

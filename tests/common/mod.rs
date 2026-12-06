@@ -125,6 +125,8 @@ impl Builder {
             error: None,
             listing_complete: (kind == Kind::Directory).then_some(true),
             path: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            modified: None,
         });
         self.paths.push(path.to_vec());
         self.nodes.len() - 1

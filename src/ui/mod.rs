@@ -10,6 +10,8 @@ use crate::{
 };
 mod app;
 mod exclusions;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod local_date;
 mod navigation;
 mod phone;
 mod saved;
@@ -35,6 +37,14 @@ enum Page {
     Directory,
     Largest,
     Extensions,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[derive(Default)]
+struct ModificationFilter {
+    input: String,
+    before: Option<std::time::SystemTime>,
+    skipped: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +108,8 @@ pub struct ExplorerApp {
     provider_scope: Option<(u64, String)>,
     navigation: navigation::NavigationState,
     search: search::SearchState,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    modification_filter: ModificationFilter,
     sort: Sort,
     allocated: bool,
     cross_filesystems: bool,

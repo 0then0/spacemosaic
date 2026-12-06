@@ -117,6 +117,8 @@ impl Storage for Provider {
             error: None,
             listing_complete: None,
             path: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            modified: None,
         }
     }
     fn open_directory(&mut self, locator: &str) -> Result<(), String> {
@@ -155,6 +157,8 @@ impl Storage for Provider {
                     error: entry.error,
                     listing_complete: None,
                     path: None,
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    modified: None,
                 });
             }
         }

@@ -298,6 +298,10 @@ impl ExplorerApp {
         self.rows.clear();
         self.tree = tree::TreeState::default();
         self.search.clear();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            self.modification_filter = ModificationFilter::default();
+        }
         self.map.group = None;
         self.navigation.page = Page::Directory;
         self.phone_overlay = None;

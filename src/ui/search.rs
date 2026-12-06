@@ -47,10 +47,10 @@ impl SearchState {
                 .submit(request),
         );
     }
-    pub fn take(&mut self) -> Option<Vec<usize>> {
-        let rows = self.job.as_ref()?.receiver.try_recv().ok()?;
+    pub fn take(&mut self) -> Option<Matches> {
+        let matches = self.job.as_ref()?.receiver.try_recv().ok()?;
         self.job = None;
-        Some(rows)
+        Some(matches)
     }
     pub fn repaint(&self, context: &egui::Context) {
         if let Some(deadline) = self.deadline {
@@ -68,15 +68,25 @@ pub(super) struct Request {
     pub files_only: bool,
     pub sort: Sort,
     pub allocated: bool,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub modified_before: Option<std::time::SystemTime>,
+}
+
+pub(super) struct Matches {
+    pub rows: Vec<usize>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub unknown_modified: Option<usize>,
 }
 impl Request {
-    pub fn run(&self, cancel: &AtomicBool) -> Option<Vec<usize>> {
+    pub fn run(&self, cancel: &AtomicBool) -> Option<Matches> {
         let query = self.query.to_lowercase();
         let count = self
             .group
             .as_ref()
             .map_or(self.result.nodes.len(), Vec::len);
         let mut rows = Vec::new();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let mut unknown_modified = 0;
         for position in 0..count {
             if position % 1024 == 0 && cancel.load(Ordering::Relaxed) {
                 return None;
@@ -86,19 +96,35 @@ impl Request {
                 .as_ref()
                 .map_or(position, |group| group[position]);
             let node = &self.result.nodes[index];
-            if self.group.is_none() && (index == 0 || (self.files_only && node.kind != Kind::File))
+            if (self.group.is_none() && index == 0) || (self.files_only && node.kind != Kind::File)
             {
                 continue;
             }
-            if query.is_empty()
-                || node.name.to_lowercase().contains(&query)
-                || node.locator.to_lowercase().contains(&query)
+            if !query.is_empty()
+                && !node.name.to_lowercase().contains(&query)
+                && !node.locator.to_lowercase().contains(&query)
             {
-                rows.push(index);
+                continue;
             }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if let Some(cutoff) = self.modified_before {
+                match node.modified {
+                    Some(modified) if modified < cutoff => {}
+                    Some(_) => continue,
+                    None => {
+                        unknown_modified += 1;
+                        continue;
+                    }
+                }
+            }
+            rows.push(index);
         }
         self.sort_rows(&mut rows, cancel)?;
-        (!cancel.load(Ordering::Relaxed)).then_some(rows)
+        (!cancel.load(Ordering::Relaxed)).then_some(Matches {
+            rows,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            unknown_modified: self.modified_before.map(|_| unknown_modified),
+        })
     }
     fn compare(&self, a: usize, b: usize) -> std::cmp::Ordering {
         let nodes = &self.result.nodes;
@@ -164,7 +190,7 @@ impl Request {
 
 struct Job {
     cancel: Arc<AtomicBool>,
-    receiver: mpsc::Receiver<Vec<usize>>,
+    receiver: mpsc::Receiver<Matches>,
 }
 impl Drop for Job {
     fn drop(&mut self) {
@@ -174,7 +200,7 @@ impl Drop for Job {
 struct Task {
     request: Request,
     cancel: Arc<AtomicBool>,
-    sender: mpsc::SyncSender<Vec<usize>>,
+    sender: mpsc::SyncSender<Matches>,
 }
 #[derive(Default)]
 struct Queue {
@@ -206,8 +232,8 @@ impl Default for Worker {
                         queue.active = Some(task.cancel.clone());
                         task
                     };
-                    if let Some(rows) = task.request.run(&task.cancel) {
-                        let _ = task.sender.try_send(rows);
+                    if let Some(matches) = task.request.run(&task.cancel) {
+                        let _ = task.sender.try_send(matches);
                         bridge::wake();
                     }
                     background
@@ -263,7 +289,15 @@ mod tests {
             cancel: cancel.clone(),
             receiver,
         });
-        sender.send(vec![999]).unwrap();
+        assert!(
+            sender
+                .send(Matches {
+                    rows: vec![999],
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    unknown_modified: None,
+                })
+                .is_ok()
+        );
         search.query = "new query".into();
         search.edited(Instant::now());
         assert!(cancel.load(Ordering::Relaxed));

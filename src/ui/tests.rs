@@ -127,7 +127,7 @@ fn incomplete_directory_explains_the_limit_and_can_be_scanned_separately() {
     assert!(result.nodes[0].complete);
 }
 
-#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn file_details(app: &mut ExplorerApp, context: &egui::Context, index: usize) -> egui::FullOutput {
     app.select(index);
     let mut output = context.run_ui(egui::RawInput::default(), |ui| app.details(ui));
@@ -303,6 +303,8 @@ fn fixture() -> ExplorerApp {
         error: None,
         listing_complete: None,
         path: None,
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        modified: None,
     })
     .collect();
     app.result = Some(Arc::new(ScanResult {
@@ -1207,6 +1209,8 @@ fn long_breadcrumbs_remain_one_path_row_in_all_languages_and_themes() {
                         error: None,
                         listing_complete: None,
                         path: None,
+                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                        modified: None,
                     });
                 }
                 app.navigation.directory = 19;
@@ -1315,6 +1319,8 @@ fn a_single_group_click_opens_all_25000_items_without_recursive_grouping() {
             error: None,
             listing_complete: None,
             path: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            modified: None,
         })
         .collect();
     app.result = Some(Arc::new(ScanResult {
@@ -2053,6 +2059,8 @@ fn a_large_comparison_virtualizes_rows_and_stays_interactive() {
         error: None,
         listing_complete: None,
         path: None,
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        modified: None,
     }];
     for i in 1..120_000_usize {
         let mut node = nodes[0].clone();
@@ -2255,6 +2263,8 @@ fn background_filtering_preserves_unicode_scope_and_both_size_orders() {
                         files_only,
                         sort,
                         allocated,
+                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                        modified_before: None,
                     };
                     let mut expected = request.result.search(query, files_only, sort);
                     if allocated && sort == Sort::Size {
@@ -2266,7 +2276,7 @@ fn background_filtering_preserves_unicode_scope_and_both_size_orders() {
                                 .then(a.cmp(b))
                         });
                     }
-                    assert_eq!(request.run(&AtomicBool::new(false)).unwrap(), expected);
+                    assert_eq!(request.run(&AtomicBool::new(false)).unwrap().rows, expected);
                     assert!(request.run(&AtomicBool::new(true)).is_none());
                 }
             }
@@ -2279,8 +2289,288 @@ fn background_filtering_preserves_unicode_scope_and_both_size_orders() {
         files_only: false,
         sort: Sort::Name,
         allocated: false,
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        modified_before: None,
     };
-    assert_eq!(request.run(&AtomicBool::new(false)).unwrap(), vec![6, 7, 5]);
+    assert_eq!(
+        request.run(&AtomicBool::new(false)).unwrap().rows,
+        vec![6, 7, 5]
+    );
+}
+
+#[cfg(any(
+    windows,
+    all(
+        any(target_os = "linux", target_os = "macos"),
+        target_pointer_width = "64"
+    )
+))]
+#[test]
+fn largest_modified_before_filters_the_whole_search_and_reset_keeps_size_order() {
+    fn completed(app: &mut ExplorerApp, context: &egui::Context) -> egui::FullOutput {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let output = frame(app, context, vec![]);
+            if !app.search.pending() {
+                return output;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "largest files search did not finish"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    fn names(app: &ExplorerApp) -> Vec<&str> {
+        let result = app.result.as_ref().unwrap();
+        app.rows
+            .iter()
+            .map(|&index| result.nodes[index].name.as_str())
+            .collect()
+    }
+
+    let date = "2020-05-12";
+    let cutoff = local_date::cutoff(date).unwrap();
+    let just_before = cutoff - Duration::from_nanos(1);
+    let just_after = cutoff + Duration::from_nanos(1);
+    let extras = search::BACKGROUND_THRESHOLD;
+    let mut app = fixture();
+    let result = Arc::make_mut(app.result.as_mut().unwrap());
+    result.nodes[0].path = Some(PathBuf::from("Scope"));
+    let template = result.nodes[4].clone();
+    result.nodes.truncate(3);
+    let mut push = |name: String, logical, allocated, modified| {
+        let mut node = template.clone();
+        node.locator = format!("Scope/{name}");
+        node.name = name;
+        node.logical.known = logical;
+        node.allocated.known = allocated;
+        node.modified = modified;
+        result.nodes.push(node);
+    };
+    for (name, logical, allocated, modified) in [
+        ("match-logical", 800, 100, Some(just_before)),
+        ("match-allocated", 500, 600, Some(just_before)),
+        ("match-boundary", 900, 850, Some(cutoff)),
+        ("match-unknown", 900, 850, None),
+        ("other-unknown", 900, 850, None),
+        ("other-old", 200, 50, Some(just_before)),
+    ] {
+        push(name.into(), logical, allocated, modified);
+    }
+    for index in 0..extras {
+        push(
+            format!("match-fresh-{index:05}"),
+            2000 + (extras - index) as u64,
+            3000 + index as u64,
+            Some(just_after),
+        );
+    }
+
+    let context = egui::Context::default();
+    context.set_fonts(crate::fonts::definitions());
+    theme::install(&context);
+    app.navigation.page = Page::Largest;
+    let unfiltered = completed(&mut app, &context);
+    assert_eq!(names(&app)[0], "match-fresh-00000");
+    assert!(
+        names(&app)[..extras]
+            .iter()
+            .all(|name| name.starts_with("match-fresh"))
+    );
+    assert!(
+        !rendered_texts(&unfiltered)
+            .iter()
+            .any(|text| text == "match-logical")
+    );
+
+    let input = text_position(&unfiltered, i18n::text(0, "modified_before_format"));
+    click(&mut app, &context, input);
+    frame(&mut app, &context, vec![egui::Event::Text(date.into())]);
+    let filtered = completed(&mut app, &context);
+    assert_eq!(
+        names(&app),
+        ["match-logical", "match-allocated", "other-old"]
+    );
+    text_position(
+        &filtered,
+        "Files skipped due to an unknown modification date (2)",
+    );
+    text_position(&filtered, "match-logical");
+
+    app.search.query = "match-".into();
+    app.dirty = true;
+    let searched = completed(&mut app, &context);
+    assert_eq!(names(&app), ["match-logical", "match-allocated"]);
+    text_position(
+        &searched,
+        "Files skipped due to an unknown modification date (1)",
+    );
+
+    let allocated = text_position(&searched, i18n::text(0, "allocated"));
+    click(&mut app, &context, allocated);
+    completed(&mut app, &context);
+    assert!(app.allocated);
+    assert_eq!(names(&app), ["match-allocated", "match-logical"]);
+
+    app.map.group = Some(vec![4, 5, 7]);
+    app.dirty = true;
+    let grouped = completed(&mut app, &context);
+    assert_eq!(names(&app), ["match-allocated"]);
+    text_position(
+        &grouped,
+        "Files skipped due to an unknown modification date (0)",
+    );
+    app.back();
+    app.search.query = "match-".into();
+    let ungrouped = completed(&mut app, &context);
+    assert_eq!(names(&app), ["match-allocated", "match-logical"]);
+    let reset = text_position(&ungrouped, i18n::text(0, "reset_date"));
+    click(&mut app, &context, reset);
+    let reset = completed(&mut app, &context);
+    assert_eq!(names(&app)[0], format!("match-fresh-{:05}", extras - 1));
+    assert_eq!(app.rows.len(), extras + 4);
+    assert!(app.allocated);
+    assert_eq!(app.search.query, "match-");
+    assert!(
+        !rendered_texts(&reset)
+            .iter()
+            .any(|text| text.starts_with("Files skipped"))
+    );
+}
+
+#[cfg(any(
+    windows,
+    all(
+        any(target_os = "linux", target_os = "macos"),
+        target_pointer_width = "64"
+    )
+))]
+#[test]
+fn modification_filter_survives_desktop_resize_and_can_be_reset_in_compact_layout() {
+    let mut app = fixture();
+    let result = Arc::make_mut(app.result.as_mut().unwrap());
+    result.nodes[0].path = Some(PathBuf::from("Scope"));
+    let cutoff = local_date::cutoff("2024-12-01").unwrap();
+    result.nodes[4].modified = Some(cutoff - Duration::from_secs(1));
+    app.navigation.page = Page::Largest;
+    app.modification_filter.before = Some(cutoff);
+    app.modification_filter.input = "2024-12-01".into();
+    let context = egui::Context::default();
+    theme::install(&context);
+    frame(&mut app, &context, vec![]);
+    assert_eq!(app.rows, [4]);
+
+    let compact = egui::vec2(360.0, 800.0);
+    let output = frame_at(&mut app, &context, vec![], compact);
+    assert_eq!(app.rows, [4]);
+    text_position(
+        &output,
+        "Files skipped due to an unknown modification date (1)",
+    );
+    phone_click(&mut app, &context, "⇅");
+    assert_eq!(app.phone_overlay, Some(PhoneOverlay::Filter));
+
+    let minimum = egui::vec2(320.0, 400.0);
+    let output = frame_at(&mut app, &context, vec![], minimum);
+    for label in ["2024-12-01", i18n::text(0, "reset_date")] {
+        let pos = text_position(&output, label);
+        assert!(pos.x < minimum.x && pos.y < minimum.y);
+    }
+    phone_click(&mut app, &context, i18n::text(0, "reset_date"));
+    phone_click(&mut app, &context, "←");
+    let output = frame_at(&mut app, &context, vec![], compact);
+    assert_eq!(app.rows, [3, 4]);
+    assert!(app.modification_filter.input.is_empty());
+    assert!(
+        !rendered_texts(&output)
+            .iter()
+            .any(|text| text.starts_with("Files skipped"))
+    );
+    frame(&mut app, &context, vec![]);
+    assert_eq!(app.rows, [3, 4]);
+}
+
+#[cfg(any(
+    windows,
+    all(
+        any(target_os = "linux", target_os = "macos"),
+        target_pointer_width = "64"
+    )
+))]
+#[test]
+fn modification_filter_reports_no_matching_files_in_a_partial_scan() {
+    let mut app = fixture();
+    let result = Arc::make_mut(app.result.as_mut().unwrap());
+    result.nodes[0].path = Some(PathBuf::from("Scope"));
+    result.nodes[0].complete = false;
+    result.nodes[0].listing_complete = Some(false);
+    result.limited = true;
+    result.limit_reason = Some(scan::LimitReason::NodeLimit);
+    let cutoff = local_date::cutoff("2024-12-01").unwrap();
+    for index in [3, 4] {
+        result.nodes[index].modified = Some(cutoff);
+    }
+    app.navigation.page = Page::Largest;
+    app.modification_filter.before = Some(cutoff);
+    app.modification_filter.input = "2024-12-01".into();
+    let context = egui::Context::default();
+    theme::install(&context);
+    let wide = frame(&mut app, &context, vec![]);
+    let compact = frame_at(&mut app, &context, vec![], egui::vec2(430.0, 920.0));
+    assert!(app.rows.is_empty());
+    text_position(&wide, i18n::text(0, "scan_node_limit"));
+    for output in [wide, compact] {
+        text_position(&output, i18n::text(0, "partial"));
+        text_position(&output, i18n::text(0, "no_results"));
+        assert!(
+            !rendered_texts(&output)
+                .iter()
+                .any(|text| text == i18n::text(0, "incomplete_directory"))
+        );
+    }
+}
+
+#[cfg(any(
+    windows,
+    all(
+        any(target_os = "linux", target_os = "macos"),
+        target_pointer_width = "64"
+    )
+))]
+#[test]
+fn modification_date_is_unknown_in_live_details_and_absent_in_saved_results() {
+    let mut app = fixture();
+    Arc::make_mut(app.result.as_mut().unwrap()).nodes[0].path = Some(PathBuf::from("Scope"));
+    let context = egui::Context::default();
+    theme::install(&context);
+    let output = file_details(&mut app, &context, 4);
+    text_position(&output, "Modification date: Unknown");
+
+    let snapshot = app.result.as_ref().unwrap().json().unwrap();
+    app.view = View::Saved;
+    app.set_displayed(Some(Arc::new(serde_json::from_slice(&snapshot).unwrap())));
+    app.navigation.page = Page::Largest;
+    let output = frame(&mut app, &context, vec![]);
+    assert_eq!(app.rows, [3, 4]);
+    assert!(
+        !rendered_texts(&output)
+            .iter()
+            .any(|text| text == i18n::text(0, "modified_before"))
+    );
+    let output = file_details(&mut app, &context, 4);
+    assert!(
+        !rendered_texts(&output)
+            .iter()
+            .any(|text| text.starts_with("Modification date"))
+    );
+    app.phone_overlay = Some(PhoneOverlay::Filter);
+    let output = frame_at(&mut app, &context, vec![], egui::vec2(430.0, 920.0));
+    assert!(
+        !rendered_texts(&output)
+            .iter()
+            .any(|text| text == i18n::text(0, "modified_before"))
+    );
 }
 
 #[test]
@@ -2318,6 +2608,8 @@ fn large_search_discards_superseded_and_queued_results_and_resets_on_navigation(
         files_only: false,
         sort: Sort::Name,
         allocated: false,
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        modified_before: None,
     });
     app.set_displayed(Some(result));
     app.refresh_rows();

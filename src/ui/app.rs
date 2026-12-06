@@ -101,6 +101,8 @@ impl ExplorerApp {
             provider_scope: None,
             navigation: navigation::NavigationState::default(),
             search: search::SearchState::default(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            modification_filter: ModificationFilter::default(),
             sort: Sort::Size,
             allocated: false,
             cross_filesystems: false,
@@ -284,6 +286,10 @@ impl ExplorerApp {
     pub(super) fn refresh_rows(&mut self) {
         if self.dirty {
             self.search.cancel();
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                self.modification_filter.skipped = None;
+            }
             if self.search.remaining(Instant::now()).is_some() {
                 self.clear_pending_rows();
                 return;
@@ -303,6 +309,14 @@ impl ExplorerApp {
                     files_only: self.navigation.page == Page::Largest,
                     sort: self.sort,
                     allocated: self.allocated,
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    modified_before: if self.navigation.page == Page::Largest
+                        && self.modification_dates_available()
+                    {
+                        self.modification_filter.before
+                    } else {
+                        None
+                    },
                 };
                 if result.nodes.len() >= search::BACKGROUND_THRESHOLD {
                     self.search.start(request);
@@ -310,9 +324,11 @@ impl ExplorerApp {
                     self.dirty = false;
                     return;
                 }
-                self.rows = request
-                    .run(&std::sync::atomic::AtomicBool::new(false))
-                    .unwrap();
+                self.set_matches(
+                    request
+                        .run(&std::sync::atomic::AtomicBool::new(false))
+                        .unwrap(),
+                );
             } else {
                 self.tree
                     .refresh(result, self.navigation.directory, self.sort, self.allocated);
@@ -328,8 +344,8 @@ impl ExplorerApp {
                 }
             }
             self.dirty = false;
-        } else if let Some(rows) = self.search.take() {
-            self.rows = rows;
+        } else if let Some(matches) = self.search.take() {
+            self.set_matches(matches);
         } else {
             return;
         }
@@ -342,6 +358,74 @@ impl ExplorerApp {
             );
         }
         self.map.selected = self.selected_tile();
+    }
+    fn set_matches(&mut self, matches: search::Matches) {
+        self.rows = matches.rows;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            self.modification_filter.skipped = matches.unknown_modified;
+        }
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn modification_dates_available(&self) -> bool {
+        local_date::SUPPORTED
+            && self.view == View::Live
+            && self
+                .result
+                .as_ref()
+                .is_some_and(|result| result.nodes[0].path.is_some())
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) fn modification_filter(&mut self, ui: &mut egui::Ui) {
+        if self.navigation.page != Page::Largest || !self.modification_dates_available() {
+            return;
+        }
+        let language = self.language;
+        let t = |key| i18n::text(language, key);
+        let filter = &mut self.modification_filter;
+        let (edited, focused, reset) = ui
+            .horizontal_wrapped(|ui| {
+                let label = ui
+                    .label(t("modified_before"))
+                    .on_hover_text(t("modified_before_help"));
+                let input = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut filter.input)
+                            .desired_width(128.0)
+                            .hint_text(t("modified_before_format")),
+                    )
+                    .labelled_by(label.id);
+                let reset = ui
+                    .add_enabled(!filter.input.is_empty(), egui::Button::new(t("reset_date")))
+                    .clicked();
+                (input.changed(), input.has_focus(), reset)
+            })
+            .inner;
+        if reset {
+            filter.input.clear();
+        }
+        if edited || reset {
+            let before = local_date::cutoff(&filter.input);
+            if before != filter.before {
+                filter.before = before;
+                self.dirty = true;
+            }
+        }
+        if filter.before.is_none()
+            && !filter.input.trim().is_empty()
+            && (!focused || filter.input.trim().len() >= 10)
+        {
+            ui.label(t("modified_before_invalid"));
+        }
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) fn modification_filter_status(&self, ui: &mut egui::Ui) {
+        if let Some(skipped) = self.modification_filter.skipped {
+            ui.label(
+                i18n::text(self.language, "modified_unknown_skipped")
+                    .replace("{count}", &i18n::integer(self.language, skipped as u64)),
+            );
+        }
     }
     /// Rows and map membership must describe the same completed request.
     fn clear_pending_rows(&mut self) {
@@ -854,6 +938,15 @@ impl ExplorerApp {
                     t("allocated"),
                     measure(language, node.allocated)
                 ));
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                if node.kind == Kind::File && self.modification_dates_available() {
+                    let date = node.modified.and_then(local_date::display);
+                    ui.label(format!(
+                        "{}: {}",
+                        t("modification_date"),
+                        date.as_deref().unwrap_or_else(|| t("unknown"))
+                    ));
+                }
                 if node.hard_link {
                     ui.label(t("hard_link_note"));
                 }
@@ -1136,6 +1229,8 @@ impl ExplorerApp {
             ui.spinner();
             return;
         }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.modification_filter_status(ui);
         let remaining = ui.clip_rect().bottom() - ui.cursor().top();
         if self.map.group.is_some() {
             ui.label(i18n::counted(
@@ -1328,6 +1423,8 @@ impl ExplorerApp {
                             } else if self.result.is_some() {
                                 ui.add_space(12.0);
                                 self.navigation(ui);
+                                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                                self.modification_filter(ui);
                                 self.refresh_rows();
                                 ui.add_space(12.0);
                                 if self.navigation.page == Page::Extensions {
