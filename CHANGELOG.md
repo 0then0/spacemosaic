@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.8 — 2026-12-07
 
 - Filter the desktop Largest files view by modification date in the current scan.
 
