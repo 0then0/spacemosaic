@@ -2735,7 +2735,7 @@ dependencies = [
 
 [[package]]
 name = "spacemosaic"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "eframe",
  "fastframe-i18n",

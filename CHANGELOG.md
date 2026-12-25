@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.9 — 2026-12-25
 
 - On macOS and Linux, choose **Find exact copies** in **Largest files** to
   compare a file with same-size files in the current scan. Results group
