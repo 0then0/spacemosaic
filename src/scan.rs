@@ -12,6 +12,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(all(feature = "gui", any(target_os = "linux", target_os = "macos")))]
+pub(crate) mod copies;
 mod exclusions;
 mod hard_links;
 #[cfg(windows)]
@@ -312,7 +314,7 @@ fn classify(node: &mut Node, metadata: &fs::Metadata) -> Option<hard_links::Obse
             node.hard_link = nlink > 1;
             if TRACK_HARD_LINKS {
                 return Some(hard_links::Observation {
-                    inode: (metadata.dev(), metadata.ino()),
+                    stamp: hard_links::FileStamp::from_metadata(metadata),
                     nlink,
                 });
             }

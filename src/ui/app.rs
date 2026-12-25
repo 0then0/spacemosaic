@@ -89,6 +89,8 @@ impl ExplorerApp {
             open_queue: Default::default(),
             open_error: None,
             changes: Changes::default(),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            copies: None,
             #[cfg(test)]
             map_panel_id: None,
             #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -154,6 +156,10 @@ impl ExplorerApp {
         }
     }
     pub fn start(&mut self, path: PathBuf) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.copies = None;
+        }
         self.phone_home = false;
         self.phone_overlay = None;
         self.job = Some(self.service.start(
@@ -963,6 +969,10 @@ impl ExplorerApp {
                     }
                 }
                 ui.horizontal_wrapped(|ui| {
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    if self.compact_layout {
+                        self.copy_search_button(ui);
+                    }
                     if ui.button(t("copy_path")).clicked() {
                         #[cfg(not(any(target_os = "android", target_os = "ios")))]
                         ui.ctx().copy_text(node.locator.clone());
@@ -1037,7 +1047,7 @@ impl ExplorerApp {
     }
 }
 
-fn details_locator(node: &scan::Node) -> egui::WidgetText {
+pub(super) fn details_locator(node: &scan::Node) -> egui::WidgetText {
     match &node.path {
         Some(path) => match path.to_str() {
             Some(path) => path.into(),
@@ -1463,6 +1473,8 @@ impl ExplorerApp {
         {
             self.search.repaint(ui.ctx());
         }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        self.copy_search_window(ui.ctx());
         self.settings_window(ui.ctx());
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.exclusions.show(ui.ctx(), self.language);

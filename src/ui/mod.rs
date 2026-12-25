@@ -9,6 +9,8 @@ use crate::{
     theme::{self, Appearance},
 };
 mod app;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod copies;
 mod exclusions;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod local_date;
@@ -94,6 +96,8 @@ pub struct ExplorerApp {
     open_queue: std::collections::VecDeque<PathBuf>,
     open_error: Option<crate::import::ImportError>,
     changes: Changes,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    copies: Option<copies::Search>,
     /// Id of the resizable map panel, which depends on its parent ui in egui 0.37.
     #[cfg(test)]
     map_panel_id: Option<egui::Id>,

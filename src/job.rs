@@ -1,4 +1,4 @@
-//! Cancellable background work for opening and comparing saved results. Only one
+//! Cancellable background work for imports and comparisons. Only one
 //! heavy job runs at a time, so two parsed documents and a diff never coexist
 //! beyond the budgets documented for a single operation. A superseded job is
 //! cancelled and its receiver dropped: it cannot deliver a result to the UI.
@@ -22,13 +22,13 @@ static TICKETS: AtomicU64 = AtomicU64::new(1);
 pub struct Job<T> {
     /// Unique across the process; lets callers discard anything not from the latest job.
     pub ticket: u64,
-    /// Bytes read so far for an import.
+    /// Bytes read for an import or compared for an exact copy search.
     pub progress: Arc<AtomicU64>,
     cancel: Arc<AtomicBool>,
     receiver: Receiver<T>,
 }
 impl<T: Send + 'static> Job<T> {
-    fn spawn(
+    pub(crate) fn spawn(
         work: impl FnOnce(&AtomicBool, &AtomicU64) -> T + Send + 'static,
         cancelled: impl FnOnce() -> T + Send + 'static,
     ) -> Self {

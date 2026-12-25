@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- On macOS and Linux, choose **Find exact copies** in **Largest files** to
+  compare a file with same-size files in the current scan. Results group
+  renamed copies by file and list hard links and unchecked paths separately.
+
 ## v0.3.8 — 2026-12-07
 
 - Filter the desktop Largest files view by modification date in the current scan.

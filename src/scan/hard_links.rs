@@ -2,8 +2,25 @@ use super::{LimitReason, bytes, grown, table_bytes};
 use crate::memory::Monitor;
 use std::collections::{HashMap, hash_map::Entry};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    pub inode: (u64, u64),
+    changed: (i64, i64),
+}
+
+#[cfg(unix)]
+impl FileStamp {
+    pub(crate) fn from_metadata(metadata: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            inode: (metadata.dev(), metadata.ino()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }
+    }
+}
+
 pub(super) struct Observation {
-    pub inode: (u64, u64), // Device and inode number.
+    pub stamp: FileStamp,
     pub nlink: u64,
 }
 
@@ -20,15 +37,21 @@ enum Member {
     Other(usize),
 }
 
-/// The sparse index retained with a live local scan. A regular file with no
-/// entry was observed once with a link count of one.
+/// Live local observations. Only paths with multiple links need a group.
 #[derive(Clone, Debug, Default)]
 pub struct HardLinkGroups {
     members: HashMap<usize, Member>,
     paths_bytes: usize,
+    // Indexed by node, including single-link files. Only read for regular files.
+    stamps: Vec<FileStamp>,
 }
 
 impl HardLinkGroups {
+    #[cfg(all(feature = "gui", any(target_os = "linux", target_os = "macos")))]
+    pub(crate) fn stamp(&self, node: usize) -> Option<FileStamp> {
+        self.stamps.get(node).copied()
+    }
+
     pub fn get(&self, node: usize) -> Option<&HardLinkGroup> {
         let member = self.members.get(&node)?;
         match member {
@@ -41,7 +64,9 @@ impl HardLinkGroups {
     }
 
     pub(super) fn heap_bytes(&self) -> usize {
-        table_bytes::<(usize, Member)>(self.members.capacity()).saturating_add(self.paths_bytes)
+        table_bytes::<(usize, Member)>(self.members.capacity())
+            .saturating_add(self.paths_bytes)
+            .saturating_add(bytes::<FileStamp>(self.stamps.capacity()))
     }
 }
 
@@ -79,7 +104,7 @@ impl Tracker {
         tree_bytes: usize,
         monitor: &mut Monitor,
     ) -> Result<(), LimitReason> {
-        let first = self.first_paths.get(&file.inode).copied();
+        let first = self.first_paths.get(&file.stamp.inode).copied();
         let new_inode = usize::from(first.is_none());
         let head = first.unwrap_or(node);
         let existing = self.groups.get(head);
@@ -96,7 +121,20 @@ impl Tracker {
             None if new_members > 0 => 2,
             None => 0,
         };
+        let stamp_capacity = self.groups.stamps.capacity();
+        let store_stamp = cfg!(all(
+            feature = "gui",
+            any(target_os = "linux", target_os = "macos")
+        ));
+        let stamp_growth = if store_stamp && node >= stamp_capacity {
+            grown(stamp_capacity, node)
+                .ok_or(LimitReason::CapacityLimit)?
+                .max(node + 1)
+        } else {
+            0
+        };
         let growth = table_growth(&self.first_paths, new_inode)
+            .saturating_add(bytes::<FileStamp>(stamp_growth))
             .saturating_add(table_growth(&self.groups.members, new_members))
             .saturating_add(if path_capacity > old_path_capacity {
                 path_bytes(path_capacity)
@@ -109,6 +147,12 @@ impl Tracker {
                 monitor.check_growth(current as u64, current.saturating_add(growth) as u64)
         {
             return Err(reason);
+        }
+        if stamp_growth > 0 {
+            self.groups
+                .stamps
+                .try_reserve_exact(stamp_growth - self.groups.stamps.len())
+                .map_err(|_| LimitReason::MemoryLimit)?;
         }
         self.first_paths
             .try_reserve(new_inode)
@@ -152,8 +196,12 @@ impl Tracker {
                 self.groups.members.insert(node, Member::Other(head));
             }
         }
+        if store_stamp {
+            self.groups.stamps.resize(node, FileStamp::default());
+            self.groups.stamps.push(file.stamp);
+        }
         if first.is_none() {
-            self.first_paths.insert(file.inode, node);
+            self.first_paths.insert(file.stamp.inode, node);
         }
         Ok(())
     }
@@ -175,7 +223,18 @@ mod tests {
         for (node, device) in [(1, 10), (2, 11), (3, 10), (4, 11)] {
             let inode = (device, 42);
             tracker
-                .observe(node, Observation { inode, nlink: 2 }, 0, &mut monitor)
+                .observe(
+                    node,
+                    Observation {
+                        stamp: FileStamp {
+                            inode,
+                            ..Default::default()
+                        },
+                        nlink: 2,
+                    },
+                    0,
+                    &mut monitor,
+                )
                 .unwrap();
         }
         for (node, paths) in [(1, [1, 3]), (2, [2, 4]), (3, [1, 3]), (4, [2, 4])] {
@@ -193,7 +252,10 @@ mod tests {
                     .observe(
                         node,
                         Observation {
-                            inode: (10, 42),
+                            stamp: FileStamp {
+                                inode: (10, 42),
+                                ..Default::default()
+                            },
                             nlink,
                         },
                         0,
@@ -214,7 +276,10 @@ mod tests {
         let mut tracker = Tracker::default();
         let mut monitor = monitor();
         let file = || Observation {
-            inode: (10, 42),
+            stamp: FileStamp {
+                inode: (10, 42),
+                ..Default::default()
+            },
             nlink: 3,
         };
         for node in 1..=2 {

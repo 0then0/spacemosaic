@@ -3971,3 +3971,195 @@ fn the_phone_sheet_can_close_either_file_from_any_view() {
     }
     assert!(app.second.is_none() && app.saved.is_some());
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod exact_copies {
+    use super::*;
+    use std::{fs, time::UNIX_EPOCH};
+
+    fn wait_for_scan(app: &mut ExplorerApp, context: &egui::Context) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.job.is_some() {
+            assert!(Instant::now() < deadline);
+            app.poll(context);
+            std::thread::yield_now();
+        }
+    }
+
+    fn search(app: &mut ExplorerApp, context: &egui::Context) -> Vec<String> {
+        let label = i18n::text(app.language, "find_copies");
+        let pos = text_position(&frame(app, context, vec![]), label);
+        click(app, context, pos);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.copies.as_ref().unwrap().outcome.is_none() {
+            assert!(Instant::now() < deadline);
+            frame(app, context, vec![]);
+        }
+        rendered_texts(&frame(app, context, vec![]))
+    }
+
+    #[test]
+    fn search_ignores_list_filters_groups_names_and_respects_exclusions_and_snapshots() {
+        let (_files, work) = files_directory("exact-copies");
+        let root = work.join("scan");
+        fs::create_dir_all(root.join("elsewhere")).unwrap();
+        fs::create_dir(root.join("excluded")).unwrap();
+        let original = root.join("video");
+        let link = root.join("alias");
+        let copy = root.join("elsewhere/renamed");
+        let alias = root.join("second-name");
+        let other = root.join("different");
+        let mut bytes = vec![2; 785_123];
+        fs::write(&original, &bytes).unwrap();
+        fs::hard_link(&original, &link).unwrap();
+        fs::write(&copy, &bytes).unwrap();
+        fs::hard_link(&copy, &alias).unwrap();
+        fs::write(root.join("excluded/hidden"), &bytes).unwrap();
+        *bytes.last_mut().unwrap() = 3;
+        fs::write(&other, &bytes).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&original)
+            .unwrap()
+            .set_modified(UNIX_EPOCH)
+            .unwrap();
+
+        let context = egui::Context::default();
+        theme::install(&context);
+        let mut app = ExplorerApp::empty();
+        app.language = 0;
+        app.exclusions.rules.add("excluded").unwrap();
+        app.start(root);
+        wait_for_scan(&mut app, &context);
+        let snapshot = write_snapshot(&work, "scan.json", app.live.as_ref().unwrap());
+        app.navigation.page = Page::Largest;
+        app.search.query = "video".into();
+        app.modification_filter.before = Some(UNIX_EPOCH + Duration::from_secs(86400));
+        app.modification_filter.input = "1970-01-02".into();
+        frame(&mut app, &context, vec![]);
+        assert_eq!(app.rows.len(), 1);
+        app.select(app.rows[0]);
+        let labels = search(&mut app, &context);
+        assert!(labels.contains(&"Independent copies: 1".into()));
+        assert!(labels.contains(&"Hard links to the source: 1".into()));
+        for path in [&link, &copy, &alias] {
+            assert!(labels.iter().any(|text| text == path.to_str().unwrap()));
+        }
+        assert!(!labels.iter().any(|text| text == other.to_str().unwrap()));
+        let search = app.copies.as_ref().unwrap();
+        assert_eq!(
+            search
+                .job
+                .progress
+                .load(std::sync::atomic::Ordering::Relaxed),
+            2 * bytes.len() as u64
+        );
+        app.open_result(snapshot);
+        settle(&mut app, &context, egui::vec2(1180.0, 900.0));
+        assert_eq!(app.view, View::Saved);
+        assert!(app.copies.is_none());
+        app.navigation.page = Page::Largest;
+        app.select(1);
+        assert!(
+            !rendered_texts(&frame(&mut app, &context, vec![]))
+                .contains(&"Find exact copies".into())
+        );
+    }
+
+    #[test]
+    fn compact_results_distinguish_a_missing_candidate_from_no_copies() {
+        let (_files, root) = files_directory("missing-copy");
+        fs::create_dir(&root).unwrap();
+        let missing = root.join("renamed");
+        fs::write(root.join("video"), b"same").unwrap();
+        fs::write(&missing, b"same").unwrap();
+        let context = egui::Context::default();
+        context.set_fonts(crate::fonts::definitions());
+        theme::install(&context);
+        let size = egui::vec2(360.0, 800.0);
+        let mut app = ExplorerApp::empty();
+        app.language = 0;
+        app.start(root);
+        wait_for_scan(&mut app, &context);
+        fs::remove_file(&missing).unwrap();
+        app.navigation.page = Page::Largest;
+        phone_click(&mut app, &context, "video");
+        phone_click(&mut app, &context, "Find exact copies");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.copies.as_ref().unwrap().outcome.is_none() {
+            assert!(Instant::now() < deadline);
+            frame_at(&mut app, &context, vec![], size);
+        }
+        let output = frame_at(&mut app, &context, vec![], size);
+        let warning = text_position(&output, i18n::text(0, "copies_incomplete"));
+        assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains(warning));
+        let labels = rendered_texts(&output);
+        assert!(labels.contains(&"Unchecked paths: 1".into()));
+        assert!(labels.iter().any(|text| text == missing.to_str().unwrap()));
+        assert!(
+            !labels
+                .iter()
+                .any(|text| text == i18n::text(0, "copies_none"))
+        );
+    }
+
+    #[test]
+    fn a_new_scan_cancels_an_active_reader_and_cannot_display_its_reply() {
+        let (_files, root) = files_directory("active-copies");
+        let next = root.join("next");
+        fs::create_dir_all(&next).unwrap();
+        fs::write(next.join("new"), b"new").unwrap();
+        fs::write(root.join("original"), vec![1; 600_000]).unwrap();
+        fs::copy(root.join("original"), root.join("copy")).unwrap();
+        let context = egui::Context::default();
+        let mut app = ExplorerApp::empty();
+        app.start(root);
+        wait_for_scan(&mut app, &context);
+        let scan = app.live.clone().unwrap();
+        let source = scan
+            .nodes
+            .iter()
+            .position(|n| n.name == "original")
+            .unwrap();
+        app.navigation.page = Page::Largest;
+        app.select(source);
+        let (entered, started) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let (done, finished) = mpsc::channel();
+        let timeout = Duration::from_secs(10);
+        let job = crate::job::Job::spawn(
+            move |cancel, progress| {
+                let outcome = scan::copies::find(&scan, source, cancel, progress, || {
+                    entered.send(()).unwrap();
+                    paused.recv_timeout(timeout).unwrap();
+                });
+                done.send(matches!(outcome, Err(scan::copies::Error::Cancelled)))
+                    .unwrap();
+                outcome
+            },
+            || unreachable!(),
+        );
+        app.copies = Some(copies::Search {
+            source,
+            job,
+            outcome: None,
+            pages: [0; 3],
+        });
+        started.recv_timeout(timeout).unwrap();
+        app.start(next);
+        assert!(app.copies.is_none());
+        wait_for_scan(&mut app, &context);
+        resume.send(()).unwrap();
+        assert!(finished.recv_timeout(timeout).unwrap());
+        app.navigation.page = Page::Largest;
+        app.select(1);
+        let labels = rendered_texts(&frame(&mut app, &context, vec![]));
+        assert_eq!(app.live.as_ref().unwrap().nodes[1].name, "new");
+        assert!(app.copies.is_none());
+        assert!(
+            !labels
+                .iter()
+                .any(|s| s.contains("original") || s.contains("Independent copies"))
+        );
+    }
+}

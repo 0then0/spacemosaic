@@ -11,7 +11,8 @@ bridges provide platform storage access and mobile controls.
 - `treemap`: squarified rectangle layout and hit testing, independent of egui.
 - `import`: bounded, validating import of exported JSON ([format](format.md)).
 - `compare`: scope assessment and the Before/After diff with a memory allowance ([comparison](comparison.md)).
-- `job`: cancellable open/compare jobs; one heavy job at a time, superseded jobs cannot deliver.
+- `job`: cancellable imports, snapshot comparisons and exact copy searches.
+  One heavy job runs at a time. Superseded jobs cannot deliver.
 - `bridge`: picker acknowledgements and generation-based isolation.
 - `provider`: bounded native metadata pages behind the `scan::Storage` cursor.
 - `mobile`: paged result access, native commands, and asynchronous save handoff.
@@ -42,6 +43,15 @@ Schema 3 adds explicit memory stop reasons and diagnostics; schema 2 adds scope 
 remain readable and receive a generic resource-limit explanation. Cancellation
 continues to use the separate `cancelled` flag. These machine fields do not
 depend on the UI language.
+
+On macOS and Linux, the desktop hard-link index retains the device, inode
+and change time alongside each regular file's existing size and modification
+time. The scan budget covers the index. These observations stay out of JSON.
+Only **Find exact copies** starts `scan::copies`. It reads same-size regular
+files from the live scan in two 256 KiB buffers, checks cancellation between
+reads and retains node indices for display. It checks open handles against
+the scan and reopens paths without following symlinks after comparison.
+This detects changes during a check but cannot freeze the filesystem.
 
 On Windows, the scanner uses a metadata-only handle opened with
 `FILE_FLAG_OPEN_REPARSE_POINT` and `FILE_FLAG_OPEN_NO_RECALL`. It skips reparse

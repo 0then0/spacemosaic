@@ -284,6 +284,10 @@ impl ExplorerApp {
     }
     /// Replace the browsed result and reset navigation, as a new scan does.
     pub(super) fn set_displayed(&mut self, result: Option<Arc<ScanResult>>) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.copies = None;
+        }
         self.extensions = result.as_ref().map(|r| r.extensions()).unwrap_or_default();
         self.sort_extensions();
         if result
@@ -470,6 +474,10 @@ impl ExplorerApp {
     ) {
         // Drop any queued result before the next worker samples available memory.
         drop(self.open_job.take());
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.copies = None;
+        }
         // A comparison in flight describes operands that this file may replace, and
         // would otherwise compete with the import for the same memory.
         self.changes.job = None;

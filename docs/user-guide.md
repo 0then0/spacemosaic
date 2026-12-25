@@ -25,6 +25,28 @@ scan. Enter exact paths relative to the selected root, such as `.git` or
 Each scan records its own rules and the paths it skipped. **Complete within
 scope** means that scanning finished for the area covered by those rules.
 
+## Find exact copies
+
+On macOS and Linux, open **Largest files** in the current local scan, select
+a regular file and choose **Find exact copies**. In a compact desktop window,
+the command is in the file details. Saved JSON results have no such command.
+
+The search compares files of the same logical size byte for byte, regardless
+of names, search text, date filter or the visible page. It uses only paths
+recorded by this scan. Excluded folders and unscanned areas are outside the
+search. Large files can take time to read. The window shows how much data has
+been compared. Choose **Cancel** to stop and discard the results.
+
+Each numbered copy is a distinct file. Multiple paths under one number are
+hard links to that copy. Hard links to the selected file appear separately.
+Changed, missing or unreadable candidates are listed as unchecked. If the
+source changes or becomes unreadable, all matches are discarded. Scan again
+to check the current files.
+
+Results are read-only. Distinct files can share storage, for example APFS
+clones, so their logical sizes cannot predict how much space deletion would
+free.
+
 ## Understand sizes and partial results
 
 **Logical size** is the length of a file. **Allocated space** is the storage
@@ -77,7 +99,8 @@ on macOS, and `$XDG_CONFIG_HOME/spacemosaic` (or `~/.config/spacemosaic`) on
 Linux. Wayland compositors manage window placement. On mobile, settings live
 in the app's private storage.
 
-SpaceMosaic uses read-only metadata access for files in the selected scope.
+Scanning reads only metadata. **Find exact copies** explicitly reads file
+contents locally and does not store them in the scan or its exports.
 It keeps scan results in memory until you export them. File names, paths, and
 provider identifiers can appear in exports, so review a snapshot before sharing
 it. A cloud provider may use its own connection to return metadata.
