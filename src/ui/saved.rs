@@ -287,6 +287,7 @@ impl ExplorerApp {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             self.copies = None;
+            self.caches = None;
         }
         self.extensions = result.as_ref().map(|r| r.extensions()).unwrap_or_default();
         self.sort_extensions();
@@ -477,6 +478,7 @@ impl ExplorerApp {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             self.copies = None;
+            self.caches = None;
         }
         // A comparison in flight describes operands that this file may replace, and
         // would otherwise compete with the import for the same memory.

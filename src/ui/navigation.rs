@@ -69,7 +69,10 @@ impl ExplorerApp {
                 }
             }
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            self.copy_search_button(ui);
+            {
+                self.copy_search_button(ui);
+                self.cache_search_button(ui);
+            }
         });
         if self.navigation.page != Page::Extensions {
             ui.horizontal_wrapped(|ui| {

@@ -3973,18 +3973,19 @@ fn the_phone_sheet_can_close_either_file_from_any_view() {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+fn wait_for_scan(app: &mut ExplorerApp, context: &egui::Context) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.job.is_some() {
+        assert!(Instant::now() < deadline);
+        app.poll(context);
+        std::thread::yield_now();
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod exact_copies {
     use super::*;
     use std::{fs, time::UNIX_EPOCH};
-
-    fn wait_for_scan(app: &mut ExplorerApp, context: &egui::Context) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while app.job.is_some() {
-            assert!(Instant::now() < deadline);
-            app.poll(context);
-            std::thread::yield_now();
-        }
-    }
 
     fn search(app: &mut ExplorerApp, context: &egui::Context) -> Vec<String> {
         let label = i18n::text(app.language, "find_copies");
@@ -4160,6 +4161,192 @@ mod exact_copies {
             !labels
                 .iter()
                 .any(|s| s.contains("original") || s.contains("Independent copies"))
+        );
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod cache_search {
+    use super::*;
+    use std::fs;
+
+    const TAG: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
+
+    fn results(
+        app: &mut ExplorerApp,
+        context: &egui::Context,
+        size: egui::Vec2,
+    ) -> egui::FullOutput {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.caches.as_ref().unwrap().matches.is_none() {
+            assert!(Instant::now() < deadline);
+            frame_at(app, context, vec![], size);
+        }
+        frame_at(app, context, vec![], size)
+    }
+
+    #[test]
+    fn sorted_paths_open_in_the_tree_and_snapshots_have_no_command() {
+        let (_files, work) = files_directory("caches");
+        let root = work.join("projects");
+        let large = root.join("a/target");
+        let small = root.join("b/target");
+        let nested = large.join("nested");
+        let plain = root.join("c/target");
+        for (dir, size) in [(&large, 100), (&small, 35), (&nested, 3), (&plain, 800)] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("data"), vec![1; size]).unwrap();
+            if dir != &plain {
+                fs::write(dir.join("CACHEDIR.TAG"), TAG).unwrap();
+            }
+        }
+        let context = egui::Context::default();
+        theme::install(&context);
+        let mut app = ExplorerApp::empty();
+        app.language = 0;
+        app.start(root);
+        wait_for_scan(&mut app, &context);
+        let snapshot = write_snapshot(&work, "scan.json", app.live.as_ref().unwrap());
+        // The current filters and later payload changes must not affect scan sizes.
+        app.navigation.page = Page::Largest;
+        app.search.query = "unmatched".into();
+        app.allocated = true;
+        fs::write(large.join("data"), [1]).unwrap();
+        let pos = text_position(&frame(&mut app, &context, vec![]), "Find caches");
+        click(&mut app, &context, pos);
+        let size = egui::vec2(1180.0, 900.0);
+        let output = results(&mut app, &context, size);
+        text_position(&output, "Total cache size: 267 B");
+        text_position(&output, i18n::text(0, "caches_nested"));
+        let [a, b, c] =
+            [&large, &small, &nested].map(|p| text_position(&output, p.to_str().unwrap()));
+        assert!(a.y < b.y && b.y < c.y);
+        assert!(!rendered_texts(&output).contains(&plain.display().to_string()));
+        click(&mut app, &context, c);
+        assert!(app.caches.is_none() && app.search.query.is_empty());
+        assert!(app.navigation.page == Page::Directory);
+        let dir = app.navigation.directory;
+        assert_eq!(
+            app.result.as_ref().unwrap().nodes[dir].path.as_ref(),
+            Some(&nested)
+        );
+        assert_eq!(app.tree.rows[0], (dir, 0));
+        app.open_result(snapshot);
+        let output = settle(&mut app, &context, size);
+        assert_eq!(app.view, View::Saved);
+        assert!(!rendered_texts(&output).contains(&"Find caches".into()));
+    }
+
+    #[test]
+    fn compact_window_reports_an_unchecked_path_and_partial_total() {
+        let (_files, root) = files_directory("missing-tag");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("CACHEDIR.TAG");
+        fs::write(&path, TAG).unwrap();
+        let context = egui::Context::default();
+        theme::install(&context);
+        let mut app = ExplorerApp::empty();
+        app.language = 0;
+        app.start(root);
+        wait_for_scan(&mut app, &context);
+        fs::remove_file(&path).unwrap();
+        phone_click(&mut app, &context, "More");
+        phone_click(&mut app, &context, "Find caches");
+        let output = results(&mut app, &context, egui::vec2(360.0, 800.0));
+        text_position(&output, "Partial cache total: 0 B");
+        text_position(&output, "Unchecked paths: 1");
+        text_position(&output, path.to_str().unwrap());
+    }
+
+    #[test]
+    fn compact_back_closes_cache_results_before_leaving_the_scan() {
+        let (_files, root) = files_directory("back-cache");
+        fs::create_dir_all(root.join("target")).unwrap();
+        fs::write(root.join("target/CACHEDIR.TAG"), TAG).unwrap();
+        let context = egui::Context::default();
+        theme::install(&context);
+        let mut app = ExplorerApp::empty();
+        app.language = 0;
+        app.start(root);
+        wait_for_scan(&mut app, &context);
+        phone_click(&mut app, &context, "More");
+        phone_click(&mut app, &context, "Find caches");
+        let size = egui::vec2(360.0, 800.0);
+        results(&mut app, &context, size);
+        frame_at(
+            &mut app,
+            &context,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+            size,
+        );
+        assert!(
+            !app.phone_home,
+            "Back left the scan behind the cache window"
+        );
+        assert!(app.caches.is_none());
+        text_position(&frame_at(&mut app, &context, vec![], size), "target");
+    }
+
+    #[test]
+    fn cancel_and_new_scan_discard_an_in_flight_tag_check() {
+        let (_files, root) = files_directory("active-cache");
+        let next = root.join("next");
+        fs::create_dir_all(&next).unwrap();
+        fs::write(root.join("CACHEDIR.TAG"), TAG).unwrap();
+        let context = egui::Context::default();
+        theme::install(&context);
+        let mut app = ExplorerApp::empty();
+        app.language = 0;
+        app.start(root);
+        wait_for_scan(&mut app, &context);
+        for replace in [false, true] {
+            let scan = app.live.clone().unwrap();
+            let (entered, started) = mpsc::channel();
+            let (resume, paused) = mpsc::channel();
+            let (done, finished) = mpsc::channel();
+            let timeout = Duration::from_secs(10);
+            let job = crate::job::Job::spawn(
+                move |cancel, _| {
+                    let result = scan::caches::find(&scan, cancel, || {
+                        entered.send(()).unwrap();
+                        paused.recv_timeout(timeout).unwrap();
+                    });
+                    done.send(result.is_none()).unwrap();
+                    result
+                },
+                || unreachable!(),
+            );
+            app.caches = Some(caches::Search {
+                job,
+                matches: None,
+                pages: [0; 2],
+            });
+            started.recv_timeout(timeout).unwrap();
+            if replace {
+                app.start(next.clone());
+                wait_for_scan(&mut app, &context);
+            } else {
+                frame(&mut app, &context, vec![]);
+                let pos = text_position(&frame(&mut app, &context, vec![]), "Cancel");
+                click(&mut app, &context, pos);
+            }
+            assert!(app.caches.is_none());
+            resume.send(()).unwrap();
+            assert!(finished.recv_timeout(timeout).unwrap());
+        }
+        let pos = text_position(&frame(&mut app, &context, vec![]), "Find caches");
+        click(&mut app, &context, pos);
+        let output = results(&mut app, &context, egui::vec2(1180.0, 900.0));
+        text_position(&output, "No caches confirmed.");
+        assert_eq!(
+            app.live.as_ref().unwrap().nodes[0].path.as_ref(),
+            Some(&next)
         );
     }
 }

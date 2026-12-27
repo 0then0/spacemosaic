@@ -25,6 +25,26 @@ scan. Enter exact paths relative to the selected root, such as `.git` or
 Each scan records its own rules and the paths it skipped. **Complete within
 scope** means that scanning finished for the area covered by those rules.
 
+## Find caches
+
+On macOS and Linux, choose **Find caches** next to **Largest files** in the
+current local scan, or under **More** in a compact window. The command checks
+the whole scan regardless of list filters. It is unavailable for saved JSON.
+
+Only folders with a valid [CACHEDIR.TAG](https://bford.info/cachedir/) appear.
+For example, Cargo marks its build directory. A folder named `target` alone
+does not qualify. The search checks the 43-byte signature of regular files
+named exactly `CACHEDIR.TAG`. It skips symbolic links and special files. Missing,
+changed or unreadable markers appear under **Unchecked paths**.
+
+The largest caches appear first. Select a path to open that folder in the tree.
+Logical sizes come from the scan, including the marker and each hard-link path.
+The total counts only the outermost confirmed caches, which can include the
+scan root. Nested caches are labelled and already included in their parent.
+Exclusions still apply. Incomplete scans, unknown sizes and unchecked markers
+can leave the total partial. These figures do not predict reclaimable space.
+**Cancel** discards the search. Starting a new scan clears the list.
+
 ## Find exact copies
 
 On macOS and Linux, open **Largest files** in the current local scan, select
@@ -99,9 +119,10 @@ on macOS, and `$XDG_CONFIG_HOME/spacemosaic` (or `~/.config/spacemosaic`) on
 Linux. Wayland compositors manage window placement. On mobile, settings live
 in the app's private storage.
 
-Scanning reads only metadata. **Find exact copies** explicitly reads file
-contents locally and does not store them in the scan or its exports.
-It keeps scan results in memory until you export them. File names, paths, and
+Scanning reads only metadata. **Find caches** reads marker prefixes and
+**Find exact copies** compares file contents locally. Neither command stores
+file contents in the scan or its exports. SpaceMosaic keeps scan results in
+memory until you export them. File names, paths, and
 provider identifiers can appear in exports, so review a snapshot before sharing
 it. A cloud provider may use its own connection to return metadata.
 Android may retain an operating-system read grant for the selected folder.

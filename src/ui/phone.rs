@@ -24,6 +24,10 @@ impl ExplorerApp {
             self.exclusions.open = false;
             return true;
         }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if !self.settings_open && self.caches.take().is_some() {
+            return true;
+        }
         if self.settings_open {
             self.settings_open = false;
         } else if let Some(overlay) = self.phone_overlay.take() {
@@ -530,6 +534,8 @@ impl ExplorerApp {
             .auto_shrink([false, false])
             .show(ui, |ui| match overlay {
                 PhoneOverlay::Actions => {
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    self.cache_search_button(ui);
                     if Self::phone_button(ui, t("phone_filter")) {
                         self.phone_overlay = Some(PhoneOverlay::Filter);
                     }

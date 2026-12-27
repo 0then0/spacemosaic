@@ -91,6 +91,8 @@ impl ExplorerApp {
             changes: Changes::default(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             copies: None,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            caches: None,
             #[cfg(test)]
             map_panel_id: None,
             #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -159,6 +161,7 @@ impl ExplorerApp {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             self.copies = None;
+            self.caches = None;
         }
         self.phone_home = false;
         self.phone_overlay = None;
@@ -1474,7 +1477,10 @@ impl ExplorerApp {
             self.search.repaint(ui.ctx());
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        self.copy_search_window(ui.ctx());
+        {
+            self.copy_search_window(ui.ctx());
+            self.cache_search_window(ui.ctx());
+        }
         self.settings_window(ui.ctx());
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.exclusions.show(ui.ctx(), self.language);

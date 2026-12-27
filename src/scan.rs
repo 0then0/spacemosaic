@@ -13,9 +13,13 @@ use std::{
 };
 
 #[cfg(all(feature = "gui", any(target_os = "linux", target_os = "macos")))]
+pub(crate) mod caches;
+#[cfg(all(feature = "gui", any(target_os = "linux", target_os = "macos")))]
 pub(crate) mod copies;
 mod exclusions;
 mod hard_links;
+#[cfg(all(feature = "gui", any(target_os = "linux", target_os = "macos")))]
+mod live_file;
 #[cfg(windows)]
 mod windows;
 pub use exclusions::{Exclusions, FolderExclusion, InvalidExclusionPath};

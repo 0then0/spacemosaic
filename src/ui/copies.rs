@@ -13,12 +13,8 @@ pub(super) struct Search {
 
 impl ExplorerApp {
     fn copy_scope(&self) -> Option<&Arc<ScanResult>> {
-        let scan = self.live.as_ref()?;
-        (self.view == View::Live
-            && self.navigation.page == Page::Largest
-            && Arc::ptr_eq(scan, self.result.as_ref()?)
-            && scan.hard_link_groups.is_some())
-        .then_some(scan)
+        self.local_scan()
+            .filter(|_| self.navigation.page == Page::Largest)
     }
 
     pub(super) fn copy_search_button(&mut self, ui: &mut egui::Ui) {
@@ -29,7 +25,10 @@ impl ExplorerApp {
             .navigation
             .selected
             .filter(|&index| copies::available(scan, index));
-        let enabled = selected.is_some() && self.copies.is_none() && self.open_job.is_none();
+        let enabled = selected.is_some()
+            && self.copies.is_none()
+            && self.caches.is_none()
+            && self.open_job.is_none();
         if ui
             .add_enabled(
                 enabled,
@@ -66,50 +65,40 @@ impl ExplorerApp {
         }
         let language = self.language;
         let t = |key| i18n::text(language, key);
-        let bounds = context.content_rect().shrink(12.0);
         let mut open = true;
         let mut close = false;
-        egui::Window::new(t("find_copies"))
-            .id(egui::Id::unique("exact-copies"))
-            .open(&mut open)
-            .collapsible(false)
-            .constrain_to(bounds)
-            .default_width(540.0)
-            .max_width(bounds.width() - 24.0)
-            .max_height(bounds.height() - 48.0)
-            .vscroll(true)
-            .show(context, |ui| {
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                ui.strong(t("compare_source"));
-                ui.label(app::details_locator(&scan.nodes[search.source]));
-                ui.separator();
-                match &search.outcome {
-                    None => {
-                        let bytes = search
-                            .job
-                            .progress
-                            .load(std::sync::atomic::Ordering::Relaxed);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spinner();
-                            ui.label(format!(
-                                "{}: {}",
-                                t("copies_progress"),
-                                i18n::bytes(language, bytes)
-                            ));
-                            close = ui.button(t("cancel")).clicked();
-                        });
-                        context.request_repaint_after(Duration::from_millis(100));
-                        return;
-                    }
-                    Some(Err(_)) => {
-                        ui.label(t("copies_source_changed"));
-                    }
-                    Some(Ok(found)) => {
-                        show_matches(ui, language, &scan, found, &mut search.pages);
-                    }
+        search_window(context, language, "find_copies", &mut open).show(context, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            ui.strong(t("compare_source"));
+            ui.label(app::details_locator(&scan.nodes[search.source]));
+            ui.separator();
+            match &search.outcome {
+                None => {
+                    let bytes = search
+                        .job
+                        .progress
+                        .load(std::sync::atomic::Ordering::Relaxed);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spinner();
+                        ui.label(format!(
+                            "{}: {}",
+                            t("copies_progress"),
+                            i18n::bytes(language, bytes)
+                        ));
+                        close = ui.button(t("cancel")).clicked();
+                    });
+                    context.request_repaint_after(Duration::from_millis(100));
+                    return;
                 }
-                close = ui.button(t("close")).clicked();
-            });
+                Some(Err(_)) => {
+                    ui.label(t("copies_source_changed"));
+                }
+                Some(Ok(found)) => {
+                    show_matches(ui, language, &scan, found, &mut search.pages);
+                }
+            }
+            close = ui.button(t("close")).clicked();
+        });
         if !open || close {
             // Dropping the job also disconnects any reply already in flight.
             self.copies = None;
@@ -124,7 +113,6 @@ fn show_matches(
     found: &Matches,
     pages: &mut [usize; 3],
 ) {
-    const PAGE: usize = 12;
     let t = |key| i18n::text(language, key);
     let number = |n: usize| i18n::integer(language, n as u64);
     if let Some(reason) = scan.incomplete_reason() {
@@ -156,27 +144,9 @@ fn show_matches(
             };
             ui.strong(format!("{}: {}", t(key), number(paths)));
         }
-        let page = &mut pages[section];
-        let last = (paths - 1) / PAGE;
-        if last > 0 {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(*page > 0, egui::Button::new(t("previous_page")))
-                    .clicked()
-                {
-                    *page -= 1;
-                }
-                ui.label(format!("{} / {}", number(*page + 1), number(last + 1)));
-                if ui
-                    .add_enabled(*page < last, egui::Button::new(t("next_page")))
-                    .clicked()
-                {
-                    *page += 1;
-                }
-            });
-        }
-        let start = *page * PAGE;
-        for i in start..paths.min(start + PAGE) {
+        let range = result_page(ui, language, paths, &mut pages[section]);
+        let start = range.start;
+        for i in range {
             let id = match section {
                 0 => {
                     let (group, id) = found.copies[i];

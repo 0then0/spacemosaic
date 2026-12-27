@@ -10,6 +10,8 @@ use crate::{
 };
 mod app;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+mod caches;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod copies;
 mod exclusions;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -98,6 +100,8 @@ pub struct ExplorerApp {
     changes: Changes,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     copies: Option<copies::Search>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    caches: Option<caches::Search>,
     /// Id of the resizable map panel, which depends on its parent ui in egui 0.37.
     #[cfg(test)]
     map_panel_id: Option<egui::Id>,
@@ -133,6 +137,69 @@ pub struct ExplorerApp {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     native_settings: Option<(Appearance, usize)>,
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl ExplorerApp {
+    fn local_scan(&self) -> Option<&Arc<ScanResult>> {
+        let scan = self.live.as_ref()?;
+        (self.view == View::Live
+            && Arc::ptr_eq(scan, self.result.as_ref()?)
+            && scan.hard_link_groups.is_some())
+        .then_some(scan)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn search_window<'a>(
+    context: &egui::Context,
+    language: usize,
+    title: &'static str,
+    open: &'a mut bool,
+) -> egui::Window<'a> {
+    let bounds = context.content_rect().shrink(12.0);
+    egui::Window::new(i18n::text(language, title))
+        .id(egui::Id::unique(title))
+        .open(open)
+        .collapsible(false)
+        .constrain_to(bounds)
+        .default_width(540.0)
+        .max_width(bounds.width() - 24.0)
+        .max_height(bounds.height() - 48.0)
+        .vscroll(true)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn result_page(
+    ui: &mut egui::Ui,
+    language: usize,
+    paths: usize,
+    page: &mut usize,
+) -> std::ops::Range<usize> {
+    const PAGE: usize = 12;
+    let t = |key| i18n::text(language, key);
+    let number = |n: usize| i18n::integer(language, n as u64);
+    let last = paths.saturating_sub(1) / PAGE;
+    if last > 0 {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(*page > 0, egui::Button::new(t("previous_page")))
+                .clicked()
+            {
+                *page -= 1;
+            }
+            ui.label(format!("{} / {}", number(*page + 1), number(last + 1)));
+            if ui
+                .add_enabled(*page < last, egui::Button::new(t("next_page")))
+                .clicked()
+            {
+                *page += 1;
+            }
+        });
+    }
+    let start = *page * PAGE;
+    start..paths.min(start + PAGE)
+}
+
 // Presentation only: native actions and exports retain the original locator.
 fn readable_locator(locator: &str) -> String {
     let mut decoded = Vec::with_capacity(locator.len());

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- On macOS and Linux, **Find caches** lists folders with a verified
+  `CACHEDIR.TAG` by logical size. Open a path in the tree and see the total
+  without counting nested caches twice.
+
 ## v0.3.9 — 2026-12-25
 
 - On macOS and Linux, choose **Find exact copies** in **Largest files** to
