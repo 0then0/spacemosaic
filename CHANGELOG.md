@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.10 — 2026-12-27
 
 - On macOS and Linux, **Find caches** lists folders with a verified
   `CACHEDIR.TAG` by logical size. Open a path in the tree and see the total
