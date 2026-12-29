@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.11 — 2026-12-29
 
 - On macOS, **Find exact copies** and **Find caches** block automatic downloads
   of dataless files and folders during the search. Both explain unchecked paths
