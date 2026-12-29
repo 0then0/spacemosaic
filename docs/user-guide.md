@@ -25,6 +25,29 @@ scan. Enter exact paths relative to the selected root, such as `.git` or
 Each scan records its own rules and the paths it skipped. **Complete within
 scope** means that scanning finished for the area covered by those rules.
 
+### Cloud files on macOS
+
+An ordinary scan lists folders and reads metadata. macOS may download folder
+contents to resolve a path, even for a metadata request. The scan does not
+block these downloads.
+
+**Find exact copies** and **Find caches** ask macOS to block automatic
+downloads of [dataless files and folders](https://developer.apple.com/documentation/technotes/tn3150-getting-ready-for-data-less-files)
+on the search thread before it looks up any path. If macOS cannot apply this
+setting, the search stops before opening files. This protection applies only
+to these two searches. Network filesystems and provider background activity
+can still use the network.
+
+Both searches continue past unavailable candidates and markers. **Unchecked
+paths** lists each affected path and the reason, and the result is partial.
+If a parent folder is unavailable locally, the list shows the recorded paths
+inside it. Folders outside the original scan remain subject to that scan's
+exclusions and completeness warnings.
+
+If the source is unavailable locally, **Find exact copies** stops and discards
+all matches. Download the source in Finder, scan again, then repeat the search.
+You can do the same for any unchecked cloud files or folders.
+
 ## Find caches
 
 On macOS and Linux, choose **Find caches** next to **Largest files** in the

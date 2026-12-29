@@ -1,7 +1,7 @@
 //! Explicit, read-only comparison of regular files from one live desktop scan.
 use super::{
     Kind, ScanResult,
-    live_file::{checked_open, matches, unchanged},
+    live_file::{Error, Issue, check_handle, checked_open, protected, read_exact_at, unchanged},
 };
 use crate::job::Job;
 use std::{
@@ -21,13 +21,7 @@ pub(crate) struct Matches {
     /// (Independent copy number, node). Consecutive names can share a number.
     pub copies: Vec<(usize, usize)>,
     pub links: Vec<usize>,
-    pub unchecked: Vec<usize>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Error {
-    Source,
-    Cancelled,
+    pub unchecked: Vec<(usize, Issue)>,
 }
 
 pub(crate) type Outcome = Result<Matches, Error>;
@@ -65,36 +59,42 @@ impl<F: FnMut()> Reader<'_, F> {
         }
     }
 
-    /// None means the candidate could not be read. Source failures invalidate
+    /// The inner result belongs to this candidate. Source failures invalidate
     /// the entire operation, including previously verified copies.
-    fn compare(&mut self, source: &File, other: &File, size: u64) -> Result<Option<bool>, Error> {
+    fn compare(
+        &mut self,
+        source: &File,
+        other: &File,
+        size: u64,
+    ) -> Result<Result<bool, Issue>, Error> {
         let mut offset = 0;
         while offset < size {
             self.check()?;
             let n = (size - offset).min(BLOCK as u64) as usize;
-            source
-                .read_exact_at(&mut self.buffers[0][..n], offset)
-                .map_err(|_| Error::Source)?;
+            read_exact_at(source, &mut self.buffers[0][..n], offset, size)
+                .map_err(Error::Source)?;
             self.check()?;
-            if other
-                .read_exact_at(&mut self.buffers[1][..n], offset)
-                .is_err()
-            {
-                return Ok(None);
+            if let Err(issue) = read_exact_at(other, &mut self.buffers[1][..n], offset, size) {
+                return Ok(Err(issue));
             }
             self.progress.fetch_add(n as u64, Ordering::Relaxed);
             (self.after_block)();
             if self.buffers[0][..n] != self.buffers[1][..n] {
-                return Ok(Some(false));
+                return Ok(Ok(false));
             }
             offset += n as u64;
         }
         // Some virtual files report a length of zero despite having content.
         self.check()?;
-        if !matches!(source.read_at(&mut [0], size), Ok(0)) {
-            return Err(Error::Source);
-        }
-        Ok(matches!(other.read_at(&mut [0], size), Ok(0)).then_some(true))
+        let check_end = |file: &File| -> Result<(), Issue> {
+            if file.read_at(&mut [0], size)? == 0 {
+                Ok(())
+            } else {
+                Err(Issue::unexpected_length(file, size, Issue::Unverified))
+            }
+        };
+        check_end(source).map_err(Error::Source)?;
+        Ok(check_end(other).map(|()| true))
     }
 }
 
@@ -105,12 +105,27 @@ pub(crate) fn find(
     progress: &AtomicU64,
     after_block: impl FnMut(),
 ) -> Outcome {
+    protected(|| find_protected(scan, index, cancel, progress, after_block))
+}
+
+fn find_protected(
+    scan: &ScanResult,
+    index: usize,
+    cancel: &AtomicBool,
+    progress: &AtomicU64,
+    after_block: impl FnMut(),
+) -> Outcome {
     if !available(scan, index) {
-        return Err(Error::Source);
+        return Err(Error::Source(Issue::Unverified));
     }
-    let groups = scan.hard_link_groups.as_ref().ok_or(Error::Source)?;
+    let groups = scan
+        .hard_link_groups
+        .as_ref()
+        .ok_or(Error::Source(Issue::Unverified))?;
     let original = &scan.nodes[index];
-    let stamp = groups.stamp(index).ok_or(Error::Source)?;
+    let stamp = groups
+        .stamp(index)
+        .ok_or(Error::Source(Issue::Unverified))?;
     let mut reader = Reader {
         cancel,
         progress,
@@ -118,7 +133,7 @@ pub(crate) fn find(
         after_block,
     };
     reader.check()?;
-    let source = checked_open(original, stamp).ok_or(Error::Source)?;
+    let source = checked_open(original, stamp).map_err(Error::Source)?;
     let mut found = Matches::default();
     let mut matching_paths = Vec::new();
     for (first, node) in scan.nodes.iter().enumerate() {
@@ -141,7 +156,7 @@ pub(crate) fn find(
                 continue;
             }
             let Some(other_stamp) = groups.stamp(id) else {
-                found.unchecked.push(id);
+                found.unchecked.push((id, Issue::Unverified));
                 continue;
             };
             if other_stamp.inode == stamp.inode {
@@ -151,21 +166,25 @@ pub(crate) fn find(
             let equal = match verified {
                 Some((prior, equal)) if prior == other_stamp => equal,
                 _ => {
-                    let Some(file) = checked_open(candidate, other_stamp) else {
-                        found.unchecked.push(id);
-                        continue;
+                    let file = match checked_open(candidate, other_stamp) {
+                        Ok(file) => file,
+                        Err(issue) => {
+                            found.unchecked.push((id, issue));
+                            continue;
+                        }
                     };
                     let equal = reader.compare(&source, &file, original.logical.known)?;
                     reader.check()?;
-                    if !unchanged(&source, original, stamp) {
-                        return Err(Error::Source);
-                    }
-                    let Some(equal) = equal.filter(|_| {
-                        file.metadata()
-                            .is_ok_and(|m| matches(candidate, other_stamp, &m))
-                    }) else {
-                        found.unchecked.push(id);
-                        continue;
+                    unchanged(&source, original, stamp).map_err(Error::Source)?;
+                    let equal = match equal.and_then(|equal| {
+                        check_handle(&file, candidate, other_stamp)?;
+                        Ok(equal)
+                    }) {
+                        Ok(equal) => equal,
+                        Err(issue) => {
+                            found.unchecked.push((id, issue));
+                            continue;
+                        }
                     };
                     verified = Some((other_stamp, equal));
                     equal
@@ -173,8 +192,8 @@ pub(crate) fn find(
             };
             if equal {
                 matching_paths.push(id);
-            } else if checked_open(candidate, other_stamp).is_none() {
-                found.unchecked.push(id);
+            } else if let Err(issue) = checked_open(candidate, other_stamp) {
+                found.unchecked.push((id, issue));
             }
         }
     }
@@ -185,8 +204,8 @@ pub(crate) fn find(
     for id in matching_paths {
         reader.check()?;
         let other = groups.stamp(id).expect("matched path has a scan stamp");
-        if checked_open(&scan.nodes[id], other).is_none() {
-            found.unchecked.push(id);
+        if let Err(issue) = checked_open(&scan.nodes[id], other) {
+            found.unchecked.push((id, issue));
         } else if other.inode == stamp.inode {
             found.links.push(id);
         } else {
@@ -198,9 +217,7 @@ pub(crate) fn find(
         }
     }
     reader.check()?;
-    if !unchanged(&source, original, stamp) {
-        return Err(Error::Source);
-    }
+    unchanged(&source, original, stamp).map_err(Error::Source)?;
     Ok(found)
 }
 
@@ -256,6 +273,38 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn resizing_during_comparison_reports_a_changed_file() {
+        for original in [false, true] {
+            for size in [0, (BLOCK * 3) as u64] {
+                let (_files, scan, source, other) = pair();
+                let node = &scan.nodes[if original { source } else { other }];
+                let outcome = during_read(&scan, source, || {
+                    File::options()
+                        .write(true)
+                        .open(node.path.as_ref().unwrap())
+                        .unwrap()
+                        .set_len(size)
+                        .unwrap();
+                });
+                if original {
+                    assert!(
+                        matches!(outcome, Err(Error::Source(Issue::Changed))),
+                        "{outcome:?}"
+                    );
+                } else {
+                    let found = outcome.unwrap();
+                    assert_eq!(found.count, 0);
+                    assert!(
+                        matches!(found.unchecked.as_slice(), [(id, Issue::Changed)] if *id == other),
+                        "{found:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn changes_to_an_already_read_block_invalidate_the_path_or_the_whole_search() {
         for original in [false, true] {
             let (_files, scan, source, other) = pair();
@@ -269,10 +318,12 @@ mod tests {
                 file.set_modified(UNIX_EPOCH).unwrap();
             });
             if original {
-                assert_eq!(outcome.unwrap_err(), Error::Source);
+                assert!(matches!(outcome, Err(Error::Source(Issue::Changed))));
             } else {
                 let found = outcome.unwrap();
-                assert_eq!(found.unchecked, [other]);
+                assert!(
+                    matches!(found.unchecked.as_slice(), [(id, Issue::Changed)] if *id == other)
+                );
                 assert_eq!(found.count, 0);
             }
         }
@@ -288,16 +339,18 @@ mod tests {
             symlink(&moved, path).unwrap();
         })
         .unwrap();
-        assert_eq!(found.unchecked, [other]);
+        assert!(
+            matches!(found.unchecked.as_slice(), [(id, Issue::Changed | Issue::Io(_))] if *id == other)
+        );
         assert!(open_no_follow(path).is_err());
         let progress = AtomicU64::new(0);
         let found = find(&scan, source, &AtomicBool::new(false), &progress, || {}).unwrap();
-        assert_eq!(found.unchecked, [other]);
+        assert!(matches!(found.unchecked.as_slice(), [(id, Issue::Io(_))] if *id == other));
         assert_eq!(progress.load(Ordering::Relaxed), 0);
-        assert_eq!(
-            find(&scan, other, &AtomicBool::new(false), &progress, || {}).unwrap_err(),
-            Error::Source
-        );
+        assert!(matches!(
+            find(&scan, other, &AtomicBool::new(false), &progress, || {}),
+            Err(Error::Source(Issue::Io(_)))
+        ));
     }
 
     #[test]
@@ -321,7 +374,7 @@ mod tests {
             || panic!("read replacement"),
         )
         .unwrap();
-        assert_eq!(found.unchecked, [other]);
+        assert!(matches!(found.unchecked.as_slice(), [(id, Issue::Changed)] if *id == other));
     }
 
     #[test]
@@ -362,7 +415,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(blocks, 2);
-        assert_eq!(found.unchecked, [removed]);
+        assert!(
+            matches!(found.unchecked.as_slice(), [(id, Issue::Io(e))] if *id == removed && e.kind() == std::io::ErrorKind::NotFound)
+        );
         assert_eq!(found.count, 1);
         assert_eq!(found.copies, [(1, remaining)]);
     }
@@ -375,7 +430,7 @@ mod tests {
         let outcome = find(&scan, source, &cancel, &progress, || {
             cancel.store(true, Ordering::Relaxed)
         });
-        assert_eq!(outcome.unwrap_err(), Error::Cancelled);
+        assert!(matches!(outcome, Err(Error::Cancelled)));
         assert_eq!(progress.load(Ordering::Relaxed), BLOCK as u64);
     }
 }

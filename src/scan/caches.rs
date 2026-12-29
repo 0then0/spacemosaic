@@ -1,13 +1,12 @@
 //! On-demand CACHEDIR.TAG checks over the files in one local scan.
 use super::{
     Kind, Measure, ScanResult,
-    live_file::{checked_open, matches},
+    live_file::{Error, Issue, check_handle, checked_open, protected, read_exact_at},
 };
 use crate::job::Job;
 use std::{
     cmp::Reverse,
     collections::BTreeSet,
-    os::unix::fs::FileExt,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -25,42 +24,56 @@ pub(crate) struct Directory {
 pub(crate) struct Matches {
     pub directories: Vec<Directory>,
     pub total: Measure,
-    pub unchecked: Vec<usize>,
+    pub unchecked: Vec<(usize, Issue)>,
 }
 
-pub(crate) fn start(scan: Arc<ScanResult>) -> Job<Option<Matches>> {
-    Job::spawn(move |cancel, _| find(&scan, cancel, || {}), || None)
+pub(crate) type Outcome = Result<Matches, Error>;
+
+pub(crate) fn start(scan: Arc<ScanResult>) -> Job<Outcome> {
+    Job::spawn(
+        move |cancel, _| find(&scan, cancel, || {}),
+        || Err(Error::Cancelled),
+    )
 }
 
-// None distinguishes an inaccessible or changed path from an invalid tag.
-fn check(scan: &ScanResult, index: usize) -> Option<bool> {
+// An invalid signature is a checked non-match.
+fn check(scan: &ScanResult, index: usize) -> Result<bool, Issue> {
     let node = &scan.nodes[index];
-    let stamp = scan.hard_link_groups.as_ref()?.stamp(index)?;
+    let stamp = scan
+        .hard_link_groups
+        .as_ref()
+        .and_then(|g| g.stamp(index))
+        .ok_or(Issue::Unverified)?;
     let file = checked_open(node, stamp)?;
     let mut prefix = [0; SIGNATURE.len()];
     if node.logical.known >= prefix.len() as u64 {
-        file.read_exact_at(&mut prefix, 0).ok()?;
+        read_exact_at(&file, &mut prefix, 0, node.logical.known)?;
     }
-    matches(node, stamp, &file.metadata().ok()?).then_some(&prefix == SIGNATURE)
+    check_handle(&file, node, stamp)?;
+    Ok(&prefix == SIGNATURE)
 }
 
-pub(crate) fn find(
+pub(crate) fn find(scan: &ScanResult, cancel: &AtomicBool, after_check: impl FnMut()) -> Outcome {
+    protected(|| find_protected(scan, cancel, after_check))
+}
+
+fn find_protected(
     scan: &ScanResult,
     cancel: &AtomicBool,
     mut after_check: impl FnMut(),
-) -> Option<Matches> {
+) -> Outcome {
     let mut found = Matches::default();
     let mut checked = Vec::new();
     for (index, node) in scan.nodes.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
-            return None;
+            return Err(Error::Cancelled);
         }
         if node.kind != Kind::File || node.name != "CACHEDIR.TAG" || node.parent.is_none() {
             continue;
         }
         match check(scan, index) {
-            Some(valid) => checked.push((index, valid)),
-            None => found.unchecked.push(index),
+            Ok(valid) => checked.push((index, valid)),
+            Err(issue) => found.unchecked.push((index, issue)),
         }
         after_check();
     }
@@ -70,19 +83,23 @@ pub(crate) fn find(
     let mut confirmed = BTreeSet::new();
     for (index, valid) in checked {
         if cancel.load(Ordering::Relaxed) {
-            return None;
+            return Err(Error::Cancelled);
         }
         let node = &scan.nodes[index];
-        let stamp = scan.hard_link_groups.as_ref()?.stamp(index)?;
-        if checked_open(node, stamp).is_none() {
-            found.unchecked.push(index);
+        let stamp = scan
+            .hard_link_groups
+            .as_ref()
+            .and_then(|g| g.stamp(index))
+            .expect("checked path has a scan stamp");
+        if let Err(issue) = checked_open(node, stamp) {
+            found.unchecked.push((index, issue));
         } else if valid && let Some(parent) = node.parent {
             confirmed.insert(key(parent));
         }
     }
     for &(_, index) in &confirmed {
         if cancel.load(Ordering::Relaxed) {
-            return None;
+            return Err(Error::Cancelled);
         }
         let node = &scan.nodes[index];
         let nested = std::iter::successors(node.parent, |&id| scan.nodes[id].parent)
@@ -92,7 +109,9 @@ pub(crate) fn find(
         }
         found.directories.push(Directory { index, nested });
     }
-    (!cancel.load(Ordering::Relaxed)).then_some(found)
+    (!cancel.load(Ordering::Relaxed))
+        .then_some(found)
+        .ok_or(Error::Cancelled)
 }
 
 #[cfg(test)]
@@ -175,7 +194,7 @@ mod tests {
                 found
                     .unchecked
                     .iter()
-                    .any(|&i| scan.nodes[i].path.as_ref() == Some(&path))
+                    .any(|&(i, _)| scan.nodes[i].path.as_ref() == Some(&path))
             );
         }
     }
@@ -200,7 +219,7 @@ mod tests {
         .unwrap();
         assert_eq!(found.unchecked.len(), 1);
         assert_eq!(
-            scan.nodes[found.unchecked[0]].path.as_ref(),
+            scan.nodes[found.unchecked[0].0].path.as_ref(),
             Some(&parent_tag)
         );
         assert_eq!(found.directories.len(), 1);

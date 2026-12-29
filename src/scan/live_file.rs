@@ -1,27 +1,133 @@
 //! Recheck a regular file against the current local scan before and after reading.
 use super::{Node, hard_links::FileStamp};
-use std::{
-    fs::{File, Metadata},
-    io,
-    path::Path,
-};
+use std::{fs::File, io, os::unix::fs::FileExt, path::Path};
 
-// Check the handle before reading. Reopen after reading to also detect a rename
-// or replacement that did not change the open handle.
-pub(super) fn matches(node: &Node, stamp: FileStamp, metadata: &Metadata) -> bool {
-    metadata.is_file()
-        && FileStamp::from_metadata(metadata) == stamp
+#[cfg(target_os = "macos")]
+mod policy;
+
+#[cfg(target_os = "macos")]
+pub(super) use policy::protected;
+
+#[cfg(target_os = "linux")]
+pub(super) fn protected<T>(work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    work()
+}
+
+#[derive(Debug)]
+pub(crate) enum Error {
+    Cancelled,
+    Source(Issue),
+    #[cfg(target_os = "macos")]
+    Protection(io::Error),
+    #[cfg(target_os = "macos")]
+    Restore(io::Error),
+}
+
+#[derive(Debug)]
+pub(crate) enum Issue {
+    Changed,
+    Unverified,
+    #[cfg(target_os = "macos")]
+    Dataless,
+    Io(io::Error),
+}
+
+impl From<io::Error> for Issue {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl Issue {
+    // Virtual files can report an inaccurate length. Only call this a
+    // change if the open handle now reports a different size from the scan.
+    pub(super) fn unexpected_length(file: &File, size: u64, fallback: Self) -> Self {
+        if cfg!(target_os = "macos") && file.metadata().is_ok_and(|m| m.len() != size) {
+            Self::Changed
+        } else {
+            fallback
+        }
+    }
+
+    pub(crate) fn not_local(&self) -> bool {
+        // TN3150 documents EDEADLK (Darwin errno.h) for access under
+        // MATERIALIZE_DATALESS_FILES_OFF. The blocker may be a parent.
+        #[cfg(target_os = "macos")]
+        {
+            const EDEADLK: i32 = 11;
+            matches!(self, Self::Dataless)
+                || matches!(self, Self::Io(e) if e.raw_os_error() == Some(EDEADLK))
+        }
+        #[cfg(target_os = "linux")]
+        false
+    }
+
+    pub(crate) fn key(&self) -> &'static str {
+        match self {
+            Self::Changed => "check_changed",
+            _ if self.not_local() => "check_not_local",
+            Self::Io(e) if e.kind() == io::ErrorKind::PermissionDenied => "permission_denied",
+            Self::Io(e) if e.kind() == io::ErrorKind::NotFound => "check_missing",
+            _ => "check_unavailable",
+        }
+    }
+}
+
+pub(super) fn read_exact_at(
+    file: &File,
+    buffer: &mut [u8],
+    offset: u64,
+    size: u64,
+) -> Result<(), Issue> {
+    file.read_exact_at(buffer, offset).map_err(|error| {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            Issue::unexpected_length(file, size, error.into())
+        } else {
+            error.into()
+        }
+    })
+}
+
+pub(super) fn check_handle(file: &File, node: &Node, stamp: FileStamp) -> Result<(), Issue> {
+    let metadata = file.metadata()?;
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const SF_DATALESS: u32 = 0x40000000; // Darwin <sys/stat.h>
+        if metadata.st_flags() & SF_DATALESS != 0 {
+            return Err(Issue::Dataless);
+        }
+    }
+    let modified = match metadata.modified() {
+        Ok(time) => Some(time),
+        Err(error) if node.modified.is_some() => return Err(error.into()),
+        Err(_) => None,
+    };
+    if metadata.is_file()
+        && FileStamp::from_metadata(&metadata) == stamp
         && metadata.len() == node.logical.known
-        && metadata.modified().ok() == node.modified
+        && modified == node.modified
+    {
+        Ok(())
+    } else {
+        Err(Issue::Changed)
+    }
 }
 
-pub(super) fn checked_open(node: &Node, stamp: FileStamp) -> Option<File> {
-    let file = open_no_follow(node.path.as_deref()?).ok()?;
-    matches(node, stamp, &file.metadata().ok()?).then_some(file)
+pub(super) fn checked_open(node: &Node, stamp: FileStamp) -> Result<File, Issue> {
+    let path = node.path.as_deref().ok_or(Issue::Unverified)?;
+    #[cfg(all(test, target_os = "macos"))]
+    policy::tests::before_open(path)?;
+    let file = open_no_follow(path)?;
+    check_handle(&file, node, stamp)?;
+    Ok(file)
 }
 
-pub(super) fn unchanged(file: &File, node: &Node, stamp: FileStamp) -> bool {
-    file.metadata().is_ok_and(|m| matches(node, stamp, &m)) && checked_open(node, stamp).is_some()
+// Reopen after reading to detect a rename or replacement of the path.
+pub(super) fn unchanged(file: &File, node: &Node, stamp: FileStamp) -> Result<(), Issue> {
+    check_handle(file, node, stamp)?;
+    checked_open(node, stamp)?;
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

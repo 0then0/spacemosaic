@@ -1,12 +1,12 @@
 use super::*;
 use crate::{
     job::Job,
-    scan::caches::{self, Matches},
+    scan::caches::{self, Outcome},
 };
 
 pub(super) struct Search {
-    pub job: Job<Option<Matches>>,
-    pub matches: Option<Matches>,
+    pub job: Job<Outcome>,
+    pub outcome: Option<Outcome>,
     pub pages: [usize; 2],
 }
 
@@ -27,7 +27,7 @@ impl ExplorerApp {
         {
             self.caches = Some(Search {
                 job: caches::start(scan.clone()),
-                matches: None,
+                outcome: None,
                 pages: [0; 2],
             });
             self.phone_overlay = None;
@@ -43,8 +43,8 @@ impl ExplorerApp {
             return;
         };
         let search = self.caches.as_mut().unwrap();
-        if search.matches.is_none() {
-            search.matches = search.job.take().flatten();
+        if search.outcome.is_none() {
+            search.outcome = search.job.take();
         }
         let language = self.language;
         let t = |key| i18n::text(language, key);
@@ -58,13 +58,21 @@ impl ExplorerApp {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 ui.visuals_mut().hyperlink_color = theme::accent(ui.visuals().dark_mode);
                 ui.label(t("caches_help"));
-                let Some(found) = &search.matches else {
+                let Some(outcome) = &search.outcome else {
                     ui.horizontal_wrapped(|ui| {
                         ui.spinner();
                         close = ui.button(t("cancel")).clicked();
                     });
                     context.request_repaint_after(Duration::from_millis(100));
                     return;
+                };
+                let found = match outcome {
+                    Ok(found) => found,
+                    Err(error) => {
+                        show_search_error(ui, language, error);
+                        close = ui.button(t("close")).clicked();
+                        return;
+                    }
                 };
                 let partial = scan.incomplete_reason().is_some()
                     || !found.unchecked.is_empty()
@@ -101,19 +109,7 @@ impl ExplorerApp {
                         target = Some(dir.index);
                     }
                 }
-                if !found.unchecked.is_empty() {
-                    ui.separator();
-                    let count = found.unchecked.len();
-                    ui.strong(format!(
-                        "{}: {}",
-                        t("copies_unchecked"),
-                        i18n::integer(language, count as u64)
-                    ));
-                    let range = result_page(ui, language, count, &mut search.pages[1]);
-                    for &index in &found.unchecked[range] {
-                        ui.label(app::details_locator(&scan.nodes[index]));
-                    }
-                }
+                show_unchecked(ui, language, &scan, &found.unchecked, &mut search.pages[1]);
                 close = ui.button(t("close")).clicked();
             });
         if let Some(index) = target {

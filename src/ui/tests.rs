@@ -4097,11 +4097,36 @@ mod exact_copies {
         let labels = rendered_texts(&output);
         assert!(labels.contains(&"Unchecked paths: 1".into()));
         assert!(labels.iter().any(|text| text == missing.to_str().unwrap()));
+        #[cfg(target_os = "macos")]
+        assert!(labels.contains(&i18n::text(0, "check_missing").to_owned()));
         assert!(
             !labels
                 .iter()
                 .any(|text| text == i18n::text(0, "copies_none"))
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_a_dataless_source_prompts_for_a_download() {
+        use scan::live_file::{Error, Issue};
+        let context = egui::Context::default();
+        for (errno, key) in [
+            (11, "check_not_local"),
+            (13, "permission_denied"),
+            (5, "check_unavailable"),
+        ] {
+            let error = Error::Source(Issue::Io(std::io::Error::from_raw_os_error(errno)));
+            let mut output =
+                context.run_ui(Default::default(), |ui| show_search_error(ui, 0, &error));
+            output.textures_delta.clear();
+            let labels = rendered_texts(&output);
+            assert!(labels.contains(&i18n::text(0, key).to_owned()));
+            assert_eq!(
+                labels.contains(&i18n::text(0, "copies_source_download").to_owned()),
+                errno == 11
+            );
+        }
     }
 
     #[test]
@@ -4134,7 +4159,7 @@ mod exact_copies {
                     entered.send(()).unwrap();
                     paused.recv_timeout(timeout).unwrap();
                 });
-                done.send(matches!(outcome, Err(scan::copies::Error::Cancelled)))
+                done.send(matches!(outcome, Err(scan::live_file::Error::Cancelled)))
                     .unwrap();
                 outcome
             },
@@ -4178,7 +4203,7 @@ mod cache_search {
         size: egui::Vec2,
     ) -> egui::FullOutput {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.caches.as_ref().unwrap().matches.is_none() {
+        while app.caches.as_ref().unwrap().outcome.is_none() {
             assert!(Instant::now() < deadline);
             frame_at(app, context, vec![], size);
         }
@@ -4255,6 +4280,8 @@ mod cache_search {
         let output = results(&mut app, &context, egui::vec2(360.0, 800.0));
         text_position(&output, "Partial cache total: 0 B");
         text_position(&output, "Unchecked paths: 1");
+        #[cfg(target_os = "macos")]
+        text_position(&output, i18n::text(0, "check_missing"));
         text_position(&output, path.to_str().unwrap());
     }
 
@@ -4317,14 +4344,15 @@ mod cache_search {
                         entered.send(()).unwrap();
                         paused.recv_timeout(timeout).unwrap();
                     });
-                    done.send(result.is_none()).unwrap();
+                    done.send(matches!(result, Err(scan::live_file::Error::Cancelled)))
+                        .unwrap();
                     result
                 },
                 || unreachable!(),
             );
             app.caches = Some(caches::Search {
                 job,
-                matches: None,
+                outcome: None,
                 pages: [0; 2],
             });
             started.recv_timeout(timeout).unwrap();

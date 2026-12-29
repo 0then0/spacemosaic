@@ -169,6 +169,61 @@ fn search_window<'a>(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+fn show_search_error(ui: &mut egui::Ui, language: usize, error: &scan::live_file::Error) {
+    use scan::live_file::Error;
+    let t = |key| i18n::text(language, key);
+    match error {
+        Error::Cancelled => {}
+        Error::Source(issue) => {
+            if cfg!(target_os = "macos") {
+                ui.label(t(issue.key()));
+                ui.label(t(if issue.not_local() {
+                    "copies_source_download"
+                } else {
+                    "copies_source_retry"
+                }));
+            } else {
+                ui.label(t("copies_source_changed"));
+            }
+        }
+        #[cfg(target_os = "macos")]
+        Error::Protection(e) => {
+            ui.label(format!("{} ({e})", t("check_protection")));
+        }
+        #[cfg(target_os = "macos")]
+        Error::Restore(e) => {
+            ui.label(format!("{} ({e})", t("check_restore")));
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn show_unchecked(
+    ui: &mut egui::Ui,
+    language: usize,
+    scan: &ScanResult,
+    paths: &[(usize, scan::live_file::Issue)],
+    page: &mut usize,
+) {
+    if paths.is_empty() {
+        return;
+    }
+    ui.separator();
+    ui.strong(format!(
+        "{}: {}",
+        i18n::text(language, "copies_unchecked"),
+        i18n::integer(language, paths.len() as u64)
+    ));
+    let range = result_page(ui, language, paths.len(), page);
+    for (index, issue) in &paths[range] {
+        ui.label(app::details_locator(&scan.nodes[*index]));
+        if cfg!(target_os = "macos") {
+            ui.small(i18n::text(language, issue.key()));
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn result_page(
     ui: &mut egui::Ui,
     language: usize,

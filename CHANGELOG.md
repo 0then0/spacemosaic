@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- On macOS, **Find exact copies** and **Find caches** block automatic downloads
+  of dataless files and folders during the search. Both explain unchecked paths
+  and flag partial results. Ordinary metadata scans can still trigger downloads
+  of folders.
+
 ## v0.3.10 — 2026-12-27
 
 - On macOS and Linux, **Find caches** lists folders with a verified

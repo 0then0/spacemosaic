@@ -90,8 +90,8 @@ impl ExplorerApp {
                     context.request_repaint_after(Duration::from_millis(100));
                     return;
                 }
-                Some(Err(_)) => {
-                    ui.label(t("copies_source_changed"));
+                Some(Err(error)) => {
+                    show_search_error(ui, language, error);
                 }
                 Some(Ok(found)) => {
                     show_matches(ui, language, &scan, found, &mut search.pages);
@@ -128,37 +128,26 @@ fn show_matches(
     if !found.unchecked.is_empty() {
         ui.label(t("copies_incomplete"));
     }
-    for (section, paths) in [found.copies.len(), found.links.len(), found.unchecked.len()]
-        .into_iter()
-        .enumerate()
-    {
-        if paths == 0 {
-            continue;
+    let range = result_page(ui, language, found.copies.len(), &mut pages[0]);
+    let mut previous = None;
+    for &(group, id) in &found.copies[range] {
+        if previous != Some(group) {
+            ui.strong(format!("{} {}", t("copies_group"), number(group)));
+            previous = Some(group);
         }
-        if section != 0 {
-            ui.separator();
-            let key = if section == 1 {
-                "copies_links"
-            } else {
-                "copies_unchecked"
-            };
-            ui.strong(format!("{}: {}", t(key), number(paths)));
-        }
-        let range = result_page(ui, language, paths, &mut pages[section]);
-        let start = range.start;
-        for i in range {
-            let id = match section {
-                0 => {
-                    let (group, id) = found.copies[i];
-                    if i == start || found.copies[i - 1].0 != group {
-                        ui.strong(format!("{} {}", t("copies_group"), number(group)));
-                    }
-                    id
-                }
-                1 => found.links[i],
-                _ => found.unchecked[i],
-            };
+        ui.label(app::details_locator(&scan.nodes[id]));
+    }
+    if !found.links.is_empty() {
+        ui.separator();
+        ui.strong(format!(
+            "{}: {}",
+            t("copies_links"),
+            number(found.links.len())
+        ));
+        let range = result_page(ui, language, found.links.len(), &mut pages[1]);
+        for &id in &found.links[range] {
             ui.label(app::details_locator(&scan.nodes[id]));
         }
     }
+    show_unchecked(ui, language, scan, &found.unchecked, &mut pages[2]);
 }
